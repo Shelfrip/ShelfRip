@@ -66,7 +66,6 @@ def reload_config() -> None:
 
 JOBS: dict[str, dict] = {}
 LOCK = threading.Lock()
-UPDATING = False  # the Linux updater temporarily prevents new filing jobs
 THREADS: dict[str, threading.Thread] = {}  # the worker filing each disc, to spot one that died
 
 
@@ -524,8 +523,6 @@ def start_filing(folder: Path, plan: dict) -> list[str]:
         flog(folder.name, "not started: " + "; ".join(problems))
         return problems
     with LOCK:
-        if UPDATING:
-            return ["Shelfrip is updating. File this disc after it restarts."]
         if JOBS.get(folder.name, {}).get("state") == "running":
             return ["Already filing this disc."]
         old = THREADS.get(folder.name)
@@ -1569,8 +1566,8 @@ class Handler(BaseHTTPRequestHandler):
                 src = folder / Path(b["source"]).name
                 if b["source"].startswith("rip/"):  # a music CD's track
                     src = folder / "rip" / Path(b["source"]).name
-                import desktop
-                desktop.open_file(src)
+                if hasattr(os, "startfile"):
+                    os.startfile(str(src))  # opens in your default video player
                 return self.send(200, {"ok": True})
             if u.path == "/api/save":
                 plan = b["plan"]

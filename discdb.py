@@ -54,31 +54,6 @@ def q_size(n: int) -> str:
 
 # --------------------------------------------------------------------------- fingerprint
 
-def mounted_root(device: str) -> str | None:
-    """Resolve an optical device to its mounted filesystem root on either platform."""
-    if re.fullmatch(r"[A-Za-z]:", device):
-        return device + "\\"
-    if sys.platform.startswith("linux"):
-        import linux_support
-        return linux_support.mounted_root(device)
-    return None
-
-
-def disc_directory(root: str | Path, *parts: str) -> Path | None:
-    """Find standard disc folders even on case-sensitive mounts with lower-case names."""
-    current = Path(root)
-    for part in parts:
-        exact = current / part
-        if exact.is_dir():
-            current = exact
-        else:
-            matches = [p for p in current.iterdir() if p.name.upper() == part.upper() and p.is_dir()]
-            if len(matches) != 1:
-                return None
-            current = matches[0]
-    return current
-
-
 def fingerprint(root: str) -> dict | None:
     """TheDiscDB content hash for a disc mounted at root (e.g. 'D:\\').
 
@@ -89,9 +64,9 @@ def fingerprint(root: str) -> dict | None:
     """
     base = Path(root)
     for sub, ext, layout in ((("BDMV", "STREAM"), ".m2ts", "bluray"), (("VIDEO_TS",), (".ifo", ".bup", ".vob"), "dvd")):
+        d = base.joinpath(*sub)
         try:
-            d = disc_directory(base, *sub)
-            if d is None:
+            if not d.is_dir():
                 continue
             all_names = sorted(p.name for p in d.iterdir() if p.is_file())
             names = [n for n in all_names if ext is None or n.lower().endswith(ext)]
