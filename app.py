@@ -1449,8 +1449,7 @@ class Handler(review.Handler):
         return super().do_GET()
 
     def do_POST(self):
-        if self.headers.get("Origin") not in (None, f"http://localhost:{review.PORT}",
-                                              f"http://127.0.0.1:{review.PORT}"):
+        if not review.allowed_origin(self.headers.get("Origin")):
             return self.send(403, {"error": "forbidden"})
         u = urllib.parse.urlparse(self.path)
         if review.UPDATING and u.path not in ("/api/open", "/api/quit"):

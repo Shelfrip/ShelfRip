@@ -100,6 +100,70 @@ System tools used by the Linux integration:
 Desktop tools need a graphical login session. They are optional for using the
 local web interface on a headless machine. Drive access is still required for ripping.
 
+## Headless access through a reverse proxy
+
+Shelfrip continues to listen on `127.0.0.1` only. To use a dedicated hostname
+through a reverse proxy on the same machine, set one external origin in the
+service environment before starting it:
+
+```sh
+SHELFRIP_EXTERNAL_ORIGIN=https://shelfrip.example.org \
+SHELFRIP_DATA=/var/lib/shelfrip \
+python3 app.py --background --port=8765
+```
+
+Run this as an unprivileged service user with a writable settings directory and
+access to the rip/library directories and optical devices. Under systemd, use
+`Environment=SHELFRIP_EXTERNAL_ORIGIN=https://shelfrip.example.org` and run the
+foreground `--background` command as `ExecStart`; do not use `--detach`.
+Manage startup and updates through the service manager/package manager.
+
+The origin must contain only `http://` or `https://`, a hostname or IP address,
+and an optional port, for example `https://shelfrip.example.org:8443`. Paths,
+trailing slashes, credentials, queries, fragments and wildcards are rejected at
+startup. Standard ports (`:443` for HTTPS, `:80` for HTTP) are normalized away.
+Restart the service after changing this environment variable. Leaving it unset
+keeps the existing localhost-only Host and Origin checks.
+
+For example, Caddy can terminate HTTPS on the server's Tailscale address:
+
+```caddyfile
+shelfrip.example.org {
+    bind <server-tailscale-ip>
+    tls {
+        dns cloudflare {env.CLOUDFLARE_API_TOKEN}
+    }
+    reverse_proxy 127.0.0.1:8765
+}
+```
+
+Replace the hostname and address, use a Caddy build with the Cloudflare DNS
+provider, and supply its API token through Caddy's service environment. Create
+a DNS-only record pointing the hostname to the Tailscale address. DNS challenges
+provide HTTPS certificates without exposing the service publicly. Restrict the
+proxy's listeners/firewall and Tailscale access policy to the intended users.
+Check the actual startup port in Shelfrip's logs: if 8765 is occupied, Shelfrip
+may select another port, which will not match a fixed proxy upstream.
+
+Preserve the original `Host` and `Origin` headers (Caddy's default for this HTTP
+upstream). Shelfrip allows the configured hostname and exact browser origin in
+addition to localhost. It does not trust `Forwarded` or `X-Forwarded-*` headers
+for these checks. Do not strip or rewrite Origin to bypass a rejection, or enable
+wildcard CORS.
+
+**Warning:** Host/Origin checks are not authentication: Shelfrip has no user
+login, and API clients may omit Origin. Anyone who can reach the proxy can
+change settings, including tool paths, which means they can run programs on the
+server as the Shelfrip service user. Add authentication at the proxy (for example,
+Caddy's `basic_auth`) or keep access Tailscale-only, with its access policy
+restricted to trusted users.
+
+Folder paths, Browse, Play and Open folder actions refer to the server, not the
+browser's computer. Headless operation does not provide remote desktop playback
+or a file picker. OpenSubtitles passwords still require an available, unlocked
+Secret Service keyring in the service session; ordinary ripping does not.
+Start with separate test rip/library directories and auto-rip/auto-file disabled.
+
 ## Passwords and the desktop keyring
 
 Unlock your desktop keyring before saving or using the OpenSubtitles password.

@@ -38,6 +38,48 @@ import split
 HERE = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
 PORT = 8765
 
+
+def external_origin(value: str) -> str:
+    """Validate a single deployment origin, never a URL path or wildcard."""
+    if not value:
+        return ""
+    error = "SHELFRIP_EXTERNAL_ORIGIN must be an http(s) origin, e.g. https://shelfrip.example.org (no path)."
+    if not re.fullmatch(r"https?://(?:[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?|\[[0-9A-Fa-f:]+\])(?::[0-9]+)?", value):
+        raise ValueError(error)
+    try:
+        parsed = urllib.parse.urlsplit(value)
+        port = parsed.port
+        if port == 0:
+            raise ValueError(error)
+    except ValueError:
+        raise ValueError(error) from None
+    host = parsed.hostname.lower()
+    if ":" in host:
+        host = f"[{host}]"
+    if port is not None and port != {"http": 80, "https": 443}[parsed.scheme]:
+        host += f":{port}"
+    return f"{parsed.scheme}://{host}"
+
+
+# Deployment configuration is read once and inherited by restart/helper processes.
+# Invalid configuration fails at startup, before opening a listener.
+EXTERNAL_ORIGIN = external_origin(os.environ.get("SHELFRIP_EXTERNAL_ORIGIN", ""))
+
+
+def allowed_host(value: str) -> bool:
+    hosts = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
+    if EXTERNAL_ORIGIN:
+        hosts.add(urllib.parse.urlsplit(EXTERNAL_ORIGIN).netloc)
+    return value.lower() in hosts
+
+
+def allowed_origin(value: str | None) -> bool:
+    origins = {None, f"http://localhost:{PORT}", f"http://127.0.0.1:{PORT}"}
+    if EXTERNAL_ORIGIN:
+        origins.add(EXTERNAL_ORIGIN)
+    return value in origins
+
+
 def _folder(p: str) -> Path:
     """A folder from the settings. Not chosen yet: a path that doesn't exist, never the current folder."""
     return Path(p) if str(p or "").strip() else Path(paths.DATA_DIR) / "(folder not chosen yet)"
@@ -1495,11 +1537,10 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def parse_request(self) -> bool:
-        """Only answer requests addressed to this computer's own Shelfrip. Stops a web page from
-        reaching it through a look-alike address that points at 127.0.0.1 (DNS rebinding)."""
+        """Reject DNS rebinding; allow only localhost and an explicitly configured proxy host."""
         if not super().parse_request():
             return False
-        if (self.headers.get("Host") or "").lower() not in (f"127.0.0.1:{PORT}", f"localhost:{PORT}"):
+        if len(self.headers.get_all("Host", [])) != 1 or not allowed_host(self.headers.get("Host", "")):
             self.send_error(403, "Forbidden")
             return False
         return True
@@ -1552,7 +1593,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send(404, {"error": "not found"})
 
     def do_POST(self):
-        if self.headers.get("Origin") not in (None, f"http://localhost:{PORT}", f"http://127.0.0.1:{PORT}"):
+        if not allowed_origin(self.headers.get("Origin")):
             return self.send(403, {"error": "forbidden"})
         u = urllib.parse.urlparse(self.path)
         try:
