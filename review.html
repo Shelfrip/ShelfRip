@@ -750,6 +750,7 @@ function card(p, i){
     <div style="flex:1 1 320px;display:grid;gap:4px">
       <span class="big">${esc(p.kind === "music" ? p.album : p.title)} is on the shelf! <span style="color:var(--xp)">+${xpOf(p)} XP</span></span>
       <span style="color:var(--muted)">Filed into ${SERVER_NAME}. ${job.note ? esc(job.note) : "Its rip folder was cleared to save space (skipped clips included)."}</span>
+      ${supportingResults(p.supporting_files || [])}
       ${plexLine(job.plex)}
     </div>
     <button class="good" data-next>Next disc</button></section>`;
@@ -2037,9 +2038,48 @@ function wireWizard(el){
     await load(false); showTab("drives");
   };
 }
+let supportingTimer = null;
+function supportingResults(results){
+  if (!results.length) return "";
+  const counts = {};
+  for (const r of results) counts[r.state] = (counts[r.state] || 0) + 1;
+  const summary = ["written", "kept", "unavailable", "failed"].filter(k => counts[k]).map(k => `${counts[k]} ${k}`).join(", ");
+  return `<details><summary>Supporting files: ${esc(summary)}</summary><ul style="max-height:24rem;overflow:auto;overflow-wrap:anywhere">${results.map(r => `<li>${esc(r.path)} — ${esc(r.state)}${r.detail ? `: ${esc(r.detail)}` : ""}</li>`).join("")}</ul></details>`;
+}
+async function loadSupporting(replace){
+  clearTimeout(supportingTimer);
+  const el = $("#support-status");
+  if (!el) return;
+  const buttons = [$("#support-missing"), $("#support-replace")];
+  buttons.forEach(b => b && (b.disabled = true));
+  try {
+    const r = await api("/api/supporting", replace === undefined ? undefined : {replace});
+    if (!el.isConnected) return;
+    el.innerHTML = `<p>${esc(r.state === "running" ? `Working on ${r.current || "your library"}…` : r.state === "done" ? "Finished checking supporting files." : r.state === "cancelled" ? "Stopped. Completed files were kept." : r.error || "")}</p>` + supportingResults(r.results || []);
+    const stop = $("#support-stop");
+    if (stop) stop.disabled = r.state !== "running";
+    buttons.forEach(b => b && (b.disabled = r.state === "running"));
+    if (r.state === "running") supportingTimer = setTimeout(() => loadSupporting(), 1500);
+  } catch(e) {
+    if (el.isConnected) el.textContent = e.message;
+    buttons.forEach(b => b && (b.disabled = false));
+  }
+}
+
 // ------------------------------------------------------------------ Settings
 // Grouped, in plain words. Each change saves on its own (no Save button to forget).
 const SET_GROUPS = [
+  {id:"supporting", name:"TV supporting files", icon:"M4 4h16v16H4zM8 8h8M8 12h8M8 16h5", intro:"Optional files beside your TV episodes. Existing files are kept when filing. Metadata follows the confirmed TMDB match; these options do not change episode numbering.", items:[
+    ["support_nfo", "Show and episode metadata", "Write tvshow.nfo and an NFO beside each episode."],
+    ["support_show_art", "Show artwork", "Posters, backgrounds, banners, thumbnails, logos, clear art, character art and textless key art, where available. Additional artwork needs a fanart.tv key."],
+    ["support_season_art", "Season artwork", "Save season01-poster.jpg, season01-banner.jpg, season01-thumb.jpg and season01-fanart.jpg in the show folder, where available."],
+    ["support_episode_art", "Episode thumbnails", "Save a matching -thumb.jpg beside each episode."],
+    ["support_themes", "Theme audio", "Download theme.mp3 from Plex's public theme service using the show's TVDB ID. No Plex server or account required; some shows have no theme."],
+    ["support_subtitles", "External subtitles", "Download SRT subtitles from your OpenSubtitles account. Uses your download quota. Timings may differ from your disc; check playback. Multi-episode files need manual synchronization."],
+    ["support_subtitle_language", "Subtitle language", "Three-letter code such as eng or jpn. Uses the account configured under Names and lookups."],
+    ["support_language", "Metadata and artwork language", "Two-letter code such as en or ja, optionally a region such as en-US."],
+    ["fanart_api_key", "fanart.tv API key", "Your own API key for additional artwork. Optional; TMDB artwork still works without it.", {link:"https://fanart.tv/get-an-api-key/", linkText:"Get a key"}],
+  ]},
   {id:"library", name:"Library and folders", icon:"M3 7h6l2 2h10v10H3z", intro:"Where discs are ripped to, and where finished files go.", items:[
     ["plex_library_root", "Media library folder", "The folder that holds (or will hold) your Movies and TV Shows folders.", {pick:"folder"}],
     ["movies_folder", "Movies folder", "Can be anywhere, even another drive. Leave empty and Shelfrip uses the one already in your media library, whatever it's called (movies, Films…), or makes Movies there.", {pick:"folder", under:"plex_library_root"}],
@@ -2235,6 +2275,7 @@ function renderSettings(){
       <section class="setbody">
         <h2>${esc(g.name)}</h2>${g.intro ? `<p class="intro">${esc(g.intro)}</p>` : ""}
         <div class="sgroup">${basic.map(m => setField(rows[m[0]], m)).join("")}</div>
+        ${g.id === "supporting" ? `<div class="row"><button id="support-missing">Fill missing files in existing shows</button><button id="support-replace">Replace supporting files…</button><button id="support-stop" disabled>Stop</button></div><p class="help">Uses the selected options for all configured TV libraries. Existing shows need a TMDB ID in their folder name or tvshow.nfo. Videos are never renamed or replaced.</p><div id="support-status" role="status" aria-live="polite"></div>` : ""}
         ${g.id === "app" && (SETS.platform || "").startsWith("linux") ? `<div class="srow"><div class="lbl"><label for="login-start">Start Shelfrip when I sign in</label><div class="help">Runs in the background at graphical login. ${SETS.desktop?.installed ? "" : "Install the Linux package to enable this."}</div></div><div class="ctl"><input type="checkbox" id="login-start" ${SETS.desktop?.start_at_login ? "checked" : ""} ${SETS.desktop?.installed ? "" : "disabled"}></div></div>` : ""}
         ${adv.length ? `<button class="advtoggle" id="advt" aria-expanded="${SHOWADV}">${SHOWADV ? "Hide" : "Show"} more options (${adv.length})</button>
           <div class="sgroup ${SHOWADV ? "" : "hide"}">${adv.map(m => setField(rows[m[0]], m)).join("")}</div>` : ""}
@@ -2249,6 +2290,17 @@ function renderSettings(){
   if ($("#advt", el)) $("#advt", el).onclick = () => { SHOWADV = !SHOWADV; renderSettings(); };
   el.querySelectorAll("[data-change]").forEach(b => b.onclick = () => { const i = $("#s_" + b.dataset.change, el); i.classList.remove("hide"); i.focus(); b.remove(); });
   el.querySelectorAll("[data-k]").forEach(i => i.onchange = () => saveOne(i));
+  if (g.id === "supporting") {
+    $("#support-missing", el).onclick = () => loadSupporting(false);
+    $("#support-stop", el).onclick = async () => {
+      try { await api("/api/supporting", {cancel:true}); loadSupporting(); }
+      catch(e) { $("#support-status", el).textContent = e.message; }
+    };
+    $("#support-replace", el).onclick = () => {
+      if (confirm("Replace existing supporting files for the selected options in all configured TV libraries? Custom artwork and NFO edits may be lost. Videos are kept.")) loadSupporting(true);
+    };
+    loadSupporting();
+  }
   const loginStart = $("#login-start", el);
   if (loginStart) loginStart.onchange = async () => {
     loginStart.disabled = true;

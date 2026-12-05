@@ -224,7 +224,7 @@ const tests = {
       assert.equal(u.searchParams.get("api_key"), "secretkey");
       assert.equal(u.searchParams.get("query"), "The Matrix");
       for (const p of ["/v1/tmdb/movie/603", "/v1/tmdb/tv/1399/season/2", "/v1/tmdb/tv/1399/external_ids",
-                       "/v1/tmdb/movie/603/credits", "/v1/tmdb/tv/1399/aggregate_credits", "/v1/tmdb/configuration"])
+                       "/v1/tmdb/movie/603/credits", "/v1/tmdb/tv/1399/aggregate_credits", "/v1/tmdb/tv/1399/images", "/v1/tmdb/configuration"])
         assert.equal((await call(env, "GET", p)).status, 200, p);
       // anything else is refused before TMDB is asked
       const before = seen.length;

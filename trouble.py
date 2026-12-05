@@ -102,7 +102,7 @@ def rip_folders(cfg: dict, label: str = "", n: int = 2) -> list[Path]:
     return found[:n]
 
 
-SECRET_KEYS = ("tmdb_api_key", "omdb_api_key", "plex_token", "opensubtitles_password", "opensubtitles_api_key")
+SECRET_KEYS = ("tmdb_api_key", "omdb_api_key", "plex_token", "opensubtitles_password", "opensubtitles_api_key", "fanart_api_key")
 _SECRET_RE = re.compile(r"(?i)(api_key=|apikey=|X-Plex-Token[=:]\s*|Bearer\s+|token=|password=)[^\s&\"',;]+")
 
 

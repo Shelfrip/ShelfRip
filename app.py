@@ -43,6 +43,7 @@ import naming
 import paths
 import review
 import rip_all
+import supporting
 
 JOB_DEFAULTS = {"auto_file": True, "auto_file_minutes": 15, "audio_language": "eng", "subtitle_language": "",
                 "forced_subtitles": True, "retry_failed_titles": True, "job_total_discs": 0,
@@ -50,7 +51,7 @@ JOB_DEFAULTS = {"auto_file": True, "auto_file_minutes": 15, "audio_language": "e
                 "skip_clutter": True, "skip_duplicate_features": False, "choose_titles": False,
                 "offer_error_reports": True, "subtitle_check": False, "reference_subtitles": False,
                 "reference_subtitles_per_disc": 10}
-SECRETS = ("tmdb_api_key", "omdb_api_key", "plex_token", "opensubtitles_password", "opensubtitles_api_key")
+SECRETS = ("tmdb_api_key", "omdb_api_key", "plex_token", "opensubtitles_password", "opensubtitles_api_key", "fanart_api_key")
 SETTINGS = [  # (key, label, kind)
     ("output_root", "Rip folder (where discs are ripped to before review)", "text"),
     ("plex_library_root", "Media library folder (holds your Movies and TV Shows folders)", "text"),
@@ -123,6 +124,12 @@ CHOICES = {"media_server": [{"value": k, "label": v} for k, v in naming.SERVERS.
                                {"value": "all", "label": "Everything, special features too"}],
            "episode_style": [{"value": "lower", "label": "s01e02 (as in Plex's guide)"},
                              {"value": "upper", "label": "S01E02"}]}
+SETTINGS += [(key, label, "bool") for key, label in supporting.OPTIONS.items()]
+SETTINGS += [("support_language", "Metadata and artwork language (e.g. en, ja)", "text"),
+             ("support_subtitle_language", "Subtitle language (e.g. eng, jpn)", "text"),
+             ("fanart_api_key", "fanart.tv API key (optional, for additional artwork)", "secret")]
+JOB_DEFAULTS.update({key: False for key in supporting.OPTIONS})
+JOB_DEFAULTS.update(support_language="en", support_subtitle_language="")
 
 
 # --------------------------------------------------------------------------- alerts
@@ -632,6 +639,8 @@ def active_jobs() -> list[str]:
     running = sorted(RIPPER.busy) if RIPPER else []
     running += [k for k, j in review.JOBS.items() if j.get("state") == "running"]
     running += [k for k, j in importer.JOBS.items() if j.get("state") in ("running", "naming")]
+    if supporting.snapshot()["state"] == "running":
+        running.append("TV supporting files")
     return running
 
 
@@ -652,6 +661,7 @@ def _confirm_exit(ask: bool) -> bool:
 
 def stop_work() -> None:
     """Stop new work before closing supervised rippers and ongoing filing jobs."""
+    supporting.cancel_refresh()
     if RIPPER:
         RIPPER.stopping.set()
         RIPPER.auto = RIPPER.rip_once = False
@@ -1370,6 +1380,12 @@ def _save_settings(values: dict) -> None:
                 if key == "opensubtitles_password":
                     password_changed = True
             continue
+        if key == "support_language" and v and not re.fullmatch(r"[a-z]{2}(?:-[A-Z]{2})?", str(v).strip()):
+            raise ValueError("Use a metadata language such as en, ja or en-US.")
+        if key == "support_subtitle_language" and v:
+            import refsubs
+            if str(v).strip().lower() not in refsubs.LANG:
+                raise ValueError("Use a supported three-letter subtitle language, such as eng or jpn.")
         if kind == "libraries":
             v = _clean_libraries(v, str(values.get("plex_library_root", raw.get("plex_library_root")) or ""))
             raw[key] = v
@@ -1421,6 +1437,8 @@ class Handler(review.Handler):
                 return self.send(200, settings_view())
             if u.path == "/api/report":
                 return self.send(200, REPORT)
+            if u.path == "/api/supporting":
+                return self.send(200, supporting.snapshot())
             if u.path == "/api/version":
                 import platform
                 return self.send(200, {**UPDATE, "os": platform.platform(terse=True), "donate": paths.DONATE_URL})
@@ -1454,6 +1472,18 @@ class Handler(review.Handler):
         u = urllib.parse.urlparse(self.path)
         if review.UPDATING and u.path not in ("/api/open", "/api/quit"):
             return self.send(409, {"error": "An update is being installed. Try again after Shelfrip restarts."})
+        if u.path == "/api/supporting":
+            try:
+                body = self.body()
+                if body.get("cancel") is True:
+                    return self.send(200, supporting.cancel_refresh())
+                replace = body.get("replace", False)
+                if not isinstance(replace, bool):
+                    raise ValueError("Choose whether to replace existing supporting files.")
+                cfg = dict(review.CFG)
+                return self.send(200, supporting.start_refresh(cfg, identify.tmdb_for(cfg), replace))
+            except ValueError as exc:
+                return self.send(400, {"error": str(exc)})
         if u.path == "/api/open":
             body = self.body()
             fragment = body.get("fragment", "")

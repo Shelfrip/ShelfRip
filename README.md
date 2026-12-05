@@ -143,6 +143,13 @@ never held up if the shared key is busy. To get one:
   address and token in Settings › Plex.
   [How to find your Plex token](https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/).
 
+### TV artwork and metadata files
+
+**Settings → TV supporting files** can add show/episode NFOs, show and season artwork,
+episode thumbnails, theme audio and optional subtitles alongside your videos. Existing
+files are kept by default. You can also fill missing files in existing shows without
+re-ripping them. See [supporting files](docs/supporting-files.md) for sources and setup.
+
 ## Checking a disc
 
 ![The Review tab: each title on the disc with Keep or Skip, its type and its name](docs/review.png)

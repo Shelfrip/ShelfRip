@@ -180,7 +180,9 @@ class OpenSubtitles:
                     -int(a.get("download_count") or 0))
             if best_rank is None or rank < best_rank:
                 best, best_rank = {"file_id": files[0]["file_id"], "name": files[0].get("file_name") or "",
-                                   "release": a.get("release") or "", "downloads": a.get("download_count")}, rank
+                                   "release": a.get("release") or "", "downloads": a.get("download_count"),
+                                   "forced": bool(a.get("foreign_parts_only")),
+                                   "hearing_impaired": bool(a.get("hearing_impaired"))}, rank
         return best
 
     def download(self, file_id: int) -> str:
@@ -194,7 +196,9 @@ class OpenSubtitles:
             raise QuotaUsed(r.get("message") or "no download link")
         with urllib.request.urlopen(urllib.request.Request(link, headers={"User-Agent": self.agent}),
                                     timeout=60) as f:
-            raw = f.read()
+            raw = f.read(10_000_001)
+            if len(raw) > 10_000_000:
+                raise ValueError("Subtitle download is too large")
         for enc in ("utf-8-sig", "cp1252", "latin-1"):
             try:
                 return raw.decode(enc)
