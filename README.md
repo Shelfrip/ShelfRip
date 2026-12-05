@@ -143,6 +143,18 @@ never held up if the shared key is busy. To get one:
   address and token in Settings › Plex.
   [How to find your Plex token](https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/).
 
+### Phone notifications (optional)
+
+In **Settings › Notifications**, add an ntfy topic address or a **brrr** webhook (or both).
+For [brrr](https://brrr.now/), copy the shared webhook from the app to notify all your devices,
+or a device webhook to notify just that device, and paste it into **brrr alerts**. See the
+[brrr documentation](https://brrr.now/docs/) for setup.
+
+The webhook contains a secret: keep it private. Shelfrip masks it after saving; use **Change**
+to replace it or **Remove webhook** to stop brrr alerts. The **Desktop and phone notifications**
+switch must be on. Alerts use the same events as desktop notifications, including completed
+rips and filed discs. Delivery failures do not stop ripping or filing.
+
 ## Checking a disc
 
 ![The Review tab: each title on the disc with Keep or Skip, its type and its name](docs/review.png)

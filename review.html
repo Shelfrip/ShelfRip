@@ -2112,8 +2112,9 @@ const SET_GROUPS = [
     ["thediscdb_scan_path", "TheDiscDB scanner (optional)", "Creates a disc manifest for you to upload after filing. Choose the native scanner executable, or leave empty to find thediscdb-scan in the tools folder or on PATH. The disc must be mounted.", {pick:"file", adv:1}],
   ]},
   {id:"alerts", name:"Notifications", icon:"M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10 21h4", intro:"", items:[
-    ["notifications", "Desktop notifications", "When a rip finishes or a disc is filed."],
+    ["notifications", "Desktop and phone notifications", "When a rip finishes or a disc is filed. Turning this off stops both desktop and phone alerts."],
     ["phone_notify_url", "Phone alerts", "An ntfy.sh topic address, for example https://ntfy.sh/your-topic. Install the ntfy app and subscribe to the same topic."],
+    ["brrr_notify_url", "brrr alerts", "Paste the shared or device webhook from the brrr app (https://api.brrr.now/v1/…). Keep it private: anyone with the link can send notifications to your devices.", {link:"https://brrr.now/docs/", linkText:"brrr setup"}],
   ]},
   {id:"app", name:"Shelfrip", icon:"M4 4h16v12H4zM8 20h8", intro:"", items:[
     ["job_total_discs", "Your goal", "How many discs you plan to rip, for the ring on the Home tab. 0 = no goal.", {unit:"discs", short:1}],
@@ -2163,6 +2164,7 @@ function setField(row, meta){
   if (key === "opensubtitles_password" && (SETS.platform || "").startsWith("linux") && v) {
     ctl += `<button id="clear-password">Remove saved password</button>`;
   }
+  if (key === "brrr_notify_url" && v) ctl += `<button id="clear-brrr">Remove webhook</button>`;
   return `<div class="srow"><div class="lbl"><label for="${id}">${esc(label)}</label> ${flag}${helpHtml}</div><div class="ctl">${ctl}<span class="saved" data-saved="${key}"></span></div></div>`;
 }
 const FMTS = [["4k", "4K"], ["bluray", "Blu-ray"], ["dvd", "DVD"]];
@@ -2249,6 +2251,12 @@ function renderSettings(){
   if ($("#advt", el)) $("#advt", el).onclick = () => { SHOWADV = !SHOWADV; renderSettings(); };
   el.querySelectorAll("[data-change]").forEach(b => b.onclick = () => { const i = $("#s_" + b.dataset.change, el); i.classList.remove("hide"); i.focus(); b.remove(); });
   el.querySelectorAll("[data-k]").forEach(i => i.onchange = () => saveOne(i));
+  const clearBrrr = $("#clear-brrr", el);
+  if (clearBrrr) clearBrrr.onclick = async () => {
+    clearBrrr.disabled = true;
+    try { SETS = await api("/api/settings", {values:{brrr_notify_url:null}}); renderSettings(); }
+    catch (e) { clearBrrr.disabled = false; alert(e.message); }
+  };
   const loginStart = $("#login-start", el);
   if (loginStart) loginStart.onchange = async () => {
     loginStart.disabled = true;

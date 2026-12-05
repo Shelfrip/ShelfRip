@@ -50,7 +50,8 @@ JOB_DEFAULTS = {"auto_file": True, "auto_file_minutes": 15, "audio_language": "e
                 "skip_clutter": True, "skip_duplicate_features": False, "choose_titles": False,
                 "offer_error_reports": True, "subtitle_check": False, "reference_subtitles": False,
                 "reference_subtitles_per_disc": 10}
-SECRETS = ("tmdb_api_key", "omdb_api_key", "plex_token", "opensubtitles_password", "opensubtitles_api_key")
+SECRETS = ("tmdb_api_key", "omdb_api_key", "plex_token", "opensubtitles_password", "opensubtitles_api_key",
+           "brrr_notify_url")
 SETTINGS = [  # (key, label, kind)
     ("output_root", "Rip folder (where discs are ripped to before review)", "text"),
     ("plex_library_root", "Media library folder (holds your Movies and TV Shows folders)", "text"),
@@ -86,8 +87,9 @@ SETTINGS = [  # (key, label, kind)
     ("eject_after_filing", "Eject each disc once you've filed (or discarded) it", "bool"),
     ("eject_when_done", "Eject each disc as soon as its rip finishes instead", "bool"),
     ("check_plex_before_rip", "Don't rip discs your library already has in the same or better quality", "bool"),
-    ("notifications", "Desktop notifications when a rip finishes", "bool"),
+    ("notifications", "Desktop and phone notifications", "bool"),
     ("phone_notify_url", "Phone alerts: ntfy.sh topic address (optional, e.g. https://ntfy.sh/your-topic)", "text"),
+    ("brrr_notify_url", "brrr webhook (optional)", "secret"),
     ("auto_rip", "Turn auto-rip on when the app opens", "bool"),
     ("auto_file", "File discs automatically when everything matched with confidence", "bool"),
     ("auto_file_minutes", "…after waiting this many minutes (so you can step in)", "number"),
@@ -127,8 +129,16 @@ CHOICES = {"media_server": [{"value": k, "label": v} for k, v in naming.SERVERS.
 
 # --------------------------------------------------------------------------- alerts
 
+def _brrr_url(value: str) -> str:
+    """Accept only a shared or device webhook copied from the brrr app."""
+    url = value.strip()
+    if not re.fullmatch(r"https://api\.brrr\.now/v1/[A-Za-z0-9_-]+", url) or url.endswith("/send"):
+        raise ValueError("Paste the full webhook from the brrr app: https://api.brrr.now/v1/your-secret")
+    return url
+
+
 def notify(title: str, text: str) -> None:
-    """A Windows notification (and, if set, a phone push via ntfy.sh or similar). Never blocks."""
+    """A desktop notification and optional ntfy/brrr pushes. Delivery runs in the background."""
     cfg = _read_config()
     if not cfg.get("notifications", True):
         return
@@ -162,6 +172,15 @@ def notify(title: str, text: str) -> None:
                 urllib.request.urlopen(req, timeout=15).close()
             except Exception:
                 pass
+        brrr = cfg.get("brrr_notify_url") or ""
+        if brrr:
+            try:
+                req = urllib.request.Request(_brrr_url(brrr), method="POST",
+                                             data=json.dumps({"title": title, "message": text}).encode("utf-8"),
+                                             headers={"Content-Type": "application/json"})
+                urllib.request.urlopen(req, timeout=15).close()
+            except Exception:
+                pass  # delivery is best effort; never log the secret webhook
     threading.Thread(target=run, daemon=True).start()
 
 
@@ -1362,6 +1381,8 @@ def _save_settings(values: dict) -> None:
             continue
         if kind == "secret":
             if isinstance(v, str) and v.strip():  # empty = keep the current key
+                if key == "brrr_notify_url":
+                    v = _brrr_url(v)
                 raw[key] = v if key == "opensubtitles_password" else v.strip()
                 if key == "opensubtitles_password":
                     password_changed = True
