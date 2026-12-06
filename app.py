@@ -310,6 +310,7 @@ class Ripper:
         self.finished: dict[str, str] = {}
         self.wake = threading.Event()
         self.rip_once = False
+        self.rip_request: dict = {}
         self.force: set[str] = set()
         self.held: dict[str, str] = {}   # device -> label held back because Plex has it
         self.match: dict[str, dict] = {}  # device -> what its disc was recognised as before ripping
@@ -350,11 +351,17 @@ class Ripper:
                 self.wake.clear()
                 continue
             self.load()
+            if self.error and self.rip_request.get("state") == "pending":
+                self.rip_request = {"state": "failed", "message": self.error}
+                self.rip_once = False
             if self.cfg:
                 try:
                     paths.make_folder(self.cfg["output_root"], "the rip folder")
                 except OSError as exc:
                     self.error = str(exc)
+                    if self.rip_request.get("state") == "pending":
+                        self.rip_request = {"state": "failed", "message": self.error}
+                        self.rip_once = False
                     if self._told_folder != self.error:  # once per problem, not every few seconds
                         self._told_folder = self.error
                         rip_all.log(self.error)
@@ -416,11 +423,17 @@ class Ripper:
                         rip_all.log(f"weekly recap failed: {exc}")
                     with review.LOCK:  # update admission and new rip workers share one gate
                         if not review.UPDATING and (self.auto or self.rip_once):
+                            requested = self.rip_once
                             self.rip_once = False
+                            outcomes = [] if requested else None
                             force, self.force = self.force, set()
                             rip_all.rip_loaded(self.cfg, self.busy, self.finished, notify_locked=False,
-                                               force=force, skip=self.check_first)
+                                               force=force, skip=self.check_first, outcomes=outcomes)
+                            if requested:
+                                self.rip_request = {"state": "done", "outcomes": outcomes}
                 except Exception as exc:
+                    if self.rip_request.get("state") == "pending":
+                        self.rip_request = {"state": "failed", "message": str(exc)}
                     self.error = f"Couldn't check the drives: {exc}"
                     trouble.record("Couldn't check the drives", "", str(exc), with_trace=True)
             poll = int((self.cfg or {}).get("watch_poll_seconds") or 15)
@@ -515,7 +528,7 @@ class Ripper:
             if not ripping and st.get("state") in ("scanning", "choosing", "ripping"):
                 st["state"] = "idle"
             if d.get("access_error") and not ripping:
-                st.update(state="error", message=d["access_error"])
+                st.update(state="error", message=d["access_error"], label=d["disc_label"])
             drives.append({"device": d["device"], "loaded": d["loaded"], "label": d["disc_label"],
                            "ripping": ripping, "elsewhere": d.get("locked_elsewhere", False),
                            "already": self.finished.get(d["device"]) == d["disc_label"] and not ripping,
@@ -564,7 +577,7 @@ class Ripper:
         if time.time() - _LEFT["t"] > 20:
             _LEFT.update(t=time.time(), n=len(health.leftovers()), gui=health.makemkv_window_open())
         offer = {**JOB_DEFAULTS, **_read_config()}.get("offer_error_reports", True)
-        return {"failures": trouble.pending() if offer else [], "leftover_makemkv": _LEFT["n"], "makemkv_open": _LEFT["gui"], "auto": self.auto, "error": self.error, "drives": drives, "stats": stats, "filing": filing, "waiting": waiting, "setup": setup, "active": active,
+        return {"rip_request": self.rip_request, "failures": trouble.pending() if offer else [], "leftover_makemkv": _LEFT["n"], "makemkv_open": _LEFT["gui"], "auto": self.auto, "error": self.error, "drives": drives, "stats": stats, "filing": filing, "waiting": waiting, "setup": setup, "active": active,
                 "log": list(rip_all.LOG_LINES)[-40:]}
 
 
@@ -1599,6 +1612,9 @@ class Handler(review.Handler):
                     RIPPER.auto = act == "auto_on"
                     rip_all.log("Auto-rip on: insert discs any time" if RIPPER.auto else "Auto-rip off")
                 elif act == "rip_now":
+                    if RIPPER.error:
+                        return self.send(200, {**RIPPER.state(), "error": RIPPER.error})
+                    RIPPER.rip_request = {"state": "pending"}
                     RIPPER.rip_once = True
                 elif act == "cancel":
                     if not rip_all.cancel(str(b.get("device") or "")):

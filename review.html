@@ -1449,6 +1449,14 @@ function queueCards(){
       </span>
       <span class="chip xp">+${xpOf(p)} XP</span></button>`; }).join("")}</div>`;
 }
+function ripFeedback(request){
+  if (!request || !request.state) return "";
+  if (request.state === "pending") return `<p role="status">Checking loaded drives…</p>`;
+  if (request.state === "failed") return `<p role="alert" class="warn">Couldn't start ripping: ${esc(request.message)}</p>`;
+  const results = request.outcomes || [];
+  return `<div role="status" class="warn"><b>Rip request</b>${results.length ? `<ul>${results.map(r =>
+    `<li>${esc(r.device)}: ${esc(r.state)} — ${esc(r.message)}</li>`).join("")}</ul>` : `<p>No disc drives found. Connect a drive and try again.</p>`}</div>`;
+}
 function renderDrives(j){
   const el = $("#drivesTab");
   if (DRIVES_DRAG){ DRIVES_HELD = j; return; }  // redrawing mid-drag would snap the scroll bar back
@@ -1473,6 +1481,7 @@ function renderDrives(j){
       <span style="flex:1"></span>
       <button class="primary" id="ripnow">Rip loaded discs now</button>
     </div>
+    ${ripFeedback(j.rip_request)}
     <div class="drives">${cards}</div>
     ${queueCards()}
     <details class="log" ${logOpen ? "open" : ""}><summary>Activity log</summary><pre class="log">${esc((j.log||[]).slice().reverse().join("\n")) || "Nothing yet."}</pre></details>`;
@@ -1549,9 +1558,12 @@ function setupBox(items, head){
     `${x.ok ? "✓" : "✗"} <b>${esc(x.name)}</b>: ${esc(x.detail)}${x.link ? ` · <a href="${esc(x.link)}" target="_blank" rel="noopener">${x.name === "MakeMKV" || x.name === "MKVToolNix" ? "Download" : "How to get it"}</a>` : ""}`).join("<br>")}</div>`;
 }
 async function ripAct(action, device){
-  const j = await api("/api/rip", {action, device});
-  if (j.error) alert(j.error);
-  renderDrives(j);
+  try {
+    if (action === "rip_now") toast("Rip requested", "Checking loaded drives…");
+    const j = await api("/api/rip", {action, device});
+    if (j.error) toast("Couldn't complete the request", j.error);
+    if (j.drives) renderDrives(j);
+  } catch (e) { toast("Couldn't contact Shelfrip", String(e.message || e)); }
 }
 let drivesTimer = null;
 let BOOT = "";

@@ -1279,7 +1279,7 @@ def low_space(cfg: dict, d: dict) -> str:
 
 def rip_loaded(cfg: dict, busy: set[str], finished: dict[str, str],
                notify_locked: bool = True, force: set[str] | None = None,
-               skip=None) -> list[threading.Thread]:
+               skip=None, outcomes: list[dict] | None = None) -> list[threading.Thread]:
     """Start a rip on every loaded drive that isn't already busy.
 
     Drives being ripped by another window (fresh lock file) are left alone.
@@ -1288,20 +1288,29 @@ def rip_loaded(cfg: dict, busy: set[str], finished: dict[str, str],
     didn't eject isn't ripped twice. It's cleared once the drive is empty.
     """
     threads = []
+    def report(d, state, message):
+        if outcomes is not None:
+            outcomes.append({"device": d["device"], "label": d.get("disc_label", ""),
+                             "state": state, "message": message})
     for d in scan_drives(cfg):
         dev = d["device"]
         if not d["loaded"]:
             finished.pop(dev, None)
+            report(d, "skipped", "No disc loaded.")
             continue
         if d.get("access_error"):
             log(d["access_error"])
+            STATUS[dev] = {"label": d["disc_label"], "state": "error", "message": d["access_error"]}
+            report(d, "failed", d["access_error"])
             continue
         if dev in busy or finished.get(dev) == d["disc_label"]:
+            report(d, "skipped", "Already ripping." if dev in busy else "Already handled; use Rip again to retry.")
             continue
         forced = force is not None and dev in force
         checks = None if forced else skip
         if not forced and already_ripped(cfg, d["disc_label"]):  # still in the drive while you review it
             finished[dev] = d["disc_label"]
+            report(d, "skipped", "Already ripped; open Review or use Rip again.")
             continue
         short = low_space(cfg, d)
         if short:  # leave it in the drive; it's ripped once there's room again
@@ -1311,6 +1320,7 @@ def rip_loaded(cfg: dict, busy: set[str], finished: dict[str, str],
                 for cb in ON_LOW_SPACE:
                     cb(short)
             STATUS[dev] = {"label": d["disc_label"], "state": "low_space", "message": short}
+            report(d, "failed", short)
             continue
         if same_disc_elsewhere(cfg, d, busy):
             # a busy drive can briefly lose its letter and show up again as \\Device\\CdRom0:
@@ -1318,12 +1328,14 @@ def rip_loaded(cfg: dict, busy: set[str], finished: dict[str, str],
             if finished.get(dev) != d["disc_label"]:
                 log(f"{dev} [{d['disc_label']}] is the disc already being ripped in another drive, skipping.")
             finished[dev] = d["disc_label"]
+            report(d, "skipped", "This disc is already ripping in another drive.")
             continue
         lock = acquire_lock(cfg, d)
         if lock is None:
             if notify_locked:
                 log(f"{dev} [{d['disc_label']}] is already being ripped by another window, skipping.")
             finished[dev] = d["disc_label"]
+            report(d, "skipped", "Already ripping in another window.")
             continue
         busy.add(dev)
         finished[dev] = d["disc_label"]
@@ -1360,6 +1372,7 @@ def rip_loaded(cfg: dict, busy: set[str], finished: dict[str, str],
         t = threading.Thread(target=worker, daemon=True)
         t.start()
         threads.append(t)
+        report(d, "started", "Started checking the disc; follow its drive card for progress.")
     return threads
 
 
