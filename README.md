@@ -70,6 +70,12 @@ server expects it.
 - **Skips what you already have.** A disc that's already in your library in the same or better
   quality isn't ripped again.
 - **Rips music CDs** too, to FLAC with cover art and lyrics, named from MusicBrainz.
+- **Optional AniDB matching for anime.** Search titles and aliases in Review, assign AniDB
+  episodes and specials to ripped files, and preview their names before filing.
+  Requires your registered AniDB HTTP API client; see [AniDB setup and numbering](docs/anidb.md).
+- **Optional TheTVDB episode orders.** Select a TV series and its aired, DVD, absolute or available
+  alternate order in Review, then preview explicit file assignments before filing. Requires your
+  own API access; see [TheTVDB setup and ordering](docs/tvdb.md).
 - **Makes it a bit of a game.** Every disc you file earns XP towards your next rank, with daily goals,
   streaks and badges, and your collection fills a shelf.
 

@@ -41,6 +41,12 @@ import paths
 CONFIG_PATH = paths.CONFIG_PATH
 
 DEFAULTS = {
+    "tvdb_enabled": False,
+    "tvdb_api_key": "",
+    "tvdb_pin_secret": "",
+    "anidb_enabled": False,
+    "anidb_client": "",
+    "anidb_client_version": 1,
     # Both chosen in the setup step (Settings). plex_library_root is the media library
     # folder for any server; the name is kept so older settings files still work.
     "output_root": "",
@@ -575,11 +581,16 @@ def library_show_match(lib: dict, query: str) -> dict | None:
 EXTRA_TAGGED = re.compile(r"-(?:behindthescenes|deleted|deletedscene|featurette|interview|scene|short|trailer|other|clip|extra)\d*$", re.I)
 
 
+def has_tmdb_id(entry: dict, tmdb_id: str) -> bool:
+    """A numeric ID is only comparable within its provider's namespace."""
+    return bool(tmdb_id) and str(entry.get("id_src") or "").lower() == "tmdb" and str(entry.get("id") or "") == str(tmdb_id)
+
+
 def episodes_in_library(lib: dict, tmdb_id: str, title_norm: str, season: int) -> set[int]:
     """Episode numbers of `season` already filed for this show (matched by TMDB id, else by name)."""
     eps: set[int] = set()
     for s in lib["shows"]:
-        if (tmdb_id and s["id"] == str(tmdb_id)) or (not tmdb_id and s["norm"] == title_norm):
+        if has_tmdb_id(s, tmdb_id) or (not tmdb_id and s["norm"] == title_norm):
             for f in s["folder"].rglob("*"):
                 m = EP_RE.search(f.name)
                 if m and int(m.group(1)) == season and f.suffix.lower() in (".mkv", ".mp4", ".avi", ".m4v"):
@@ -662,12 +673,16 @@ VIDEO_EXT = (".mkv", ".mp4", ".avi", ".m4v", ".ts", ".m2ts")
 
 
 def library_folders(plan: dict, lib: dict) -> list[dict]:
-    """The library's folders for this plan's film or show: by TMDB id, else by title (and year)."""
+    """Match confirmed IDs first; title/year cannot override conflicting provider identities."""
+    if plan.get("metadata_provider") in ("anidb", "tvdb"):
+        return [x for x in lib.get("shows" if plan.get("kind") == "tv" else "movies", [])
+                if x.get("id_src") == plan["metadata_provider"] and x.get("id") == str(plan.get("provider_id"))]
     tid = str(plan.get("tmdb_id") or "")
     t_norm, year = norm(plan.get("title") or ""), str(plan.get("year") or "")
     return [x for x in lib.get("shows" if plan.get("kind") == "tv" else "movies", [])
-            if (tid and x["id_src"] == "tmdb" and x["id"] == tid)
-            or (x["norm"] == t_norm and (not year or not x["year"] or x["year"] == year))]
+            if has_tmdb_id(x, tid)
+            or ((not tid or not x.get("id")) and x["norm"] == t_norm
+                and (not year or not x["year"] or x["year"] == year))]
 
 
 def library_copies(plan: dict, lib: dict, cfg: dict) -> dict[str, list[dict]]:
@@ -676,6 +691,10 @@ def library_copies(plan: dict, lib: dict, cfg: dict) -> dict[str, list[dict]]:
     Returns {item source: [{"path", "format", "rank"}]} for main features, other versions and
     episodes. Matches by TMDB id in the folder name, else by title (and year)."""
     tv = plan.get("kind") == "tv"
+    # A TVDB folder ID does not prove the existing files use this plan's episode order.
+    # Keep exact destination-collision checks, but never auto-skip by episode numbers alone.
+    if plan.get("metadata_provider") == "tvdb":
+        return {}
     folders = library_folders(plan, lib)
     out: dict[str, list[dict]] = {}
     if not folders:
@@ -1137,7 +1156,7 @@ def plan_movie(folder: Path, disc: dict, titles: list[dict], label_info: dict,
     top = library_dirs(cfg)["movies"]
     movie_dir = (f"{top}\\{fmt_folder}\\" if cfg.get("format_folders") else f"{top}\\") + f"{base_name}{tag}"
     for m in lib["movies"]:
-        if tid and m["id"] == tid:
+        if has_tmdb_id(m, tid):
             warnings.append("Already in library: " + "\\".join(x for x in (m["format_folder"], m["folder_name"]) if x))
 
     bonus = bool(match) and bonus_disc(main_min, match.get("runtime") or 0)
@@ -1757,6 +1776,9 @@ def plan_folder(folder: Path, rip_root: Path, tmdb: TMDB | None, lib: dict, cfg:
 
 def split_names(plan: dict, season: int, eps: list[int], tmdb: TMDB | None) -> list[str]:
     """Plex names for episodes `eps` of `season`, names from TMDB."""
+    if plan.get("metadata_provider") in ("anidb", "tvdb"):
+        import metadata_plan
+        return metadata_plan.episode_names(plan, season, eps)
     prefix = fs_safe(f"{plan['title']} ({plan['year']})" if plan.get("year") else plan["title"])
     names = {}
     if tmdb and plan.get("tmdb_id"):

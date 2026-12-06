@@ -25,8 +25,8 @@ EXTRA_SUFFIX = {"Behind the Scenes": "behindthescenes", "Deleted Scenes": "delet
                 "Interviews": "interview", "Scenes": "scene", "Shorts": "short", "Trailers": "trailer", "Other": "other"}
 
 # Any of the id tag styles, in a library folder name.
-TAG_PATTERN = (r"(?:\{(?P<src>tmdb|imdb|tvdb)-(?P<id>[^}]+)\}"
-               r"|\[(?P<src2>tmdb|imdb|tvdb)id[-=](?P<id2>[^\]]+)\])")
+TAG_PATTERN = (r"(?:\{(?P<src>tmdb|imdb|tvdb|anidb)-(?P<id>[^}]+)\}"
+               r"|\[(?P<src2>tmdb|imdb|tvdb|anidb)id[-=](?P<id2>[^\]]+)\])")
 EDITION_RE = re.compile(r"\{edition-(?P<a>[^}]+)\}|\)(?:\s*(?:\{[^}]*\}|\[[^\]]*\]))*\s+-\s+(?P<b>[^\\/]+?)$")
 
 
