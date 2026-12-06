@@ -123,7 +123,9 @@ def _badges(c: dict, streak_best: int, plans: list[dict], per_day: dict) -> list
             continue
         for it in p.get("items", []):
             if it.get("action") == "move" and it.get("role") == "episode" and it.get("season"):
-                key = (str(p.get("tmdb_id") or p.get("title")), int(it["season"]))
+                identity = ("anidb:" + str(p.get("provider_id")) if p.get("metadata_provider") == "anidb"
+                            else str(p.get("tmdb_id") or p.get("title")))
+                key = (identity, int(it["season"]))
                 seasons.setdefault(key, set()).update(int(e) for e in (it.get("episodes") or [it.get("episode")]) if e)
     run = max((len(eps) for eps in seasons.values() if eps and set(range(1, max(eps) + 1)) <= eps), default=0)
     best_day = max(per_day.values(), default=0)
@@ -190,6 +192,7 @@ def compute(rip_root: Path, goal_total: int = 0) -> dict:
                        "episodes": [eps[0], eps[-1]] if eps else [], "extras": d["extras"], "label": p.get("disc_label") or "",
                        "folder": p.get("_folder") or "",
                        "format": p.get("format") or "", "tmdb_id": str(p.get("tmdb_id") or ""),
+                       "metadata_provider": p.get("metadata_provider") or "tmdb", "provider_id": p.get("provider_id") or "",
                        "season": p.get("season"), "filed_at": p["filed_at"], "xp": d["xp"],
                        "minutes": round(d["minutes"])})
     # daily-goal bonuses, for every day they were met

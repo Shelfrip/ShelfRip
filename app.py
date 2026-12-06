@@ -72,6 +72,9 @@ SETTINGS = [  # (key, label, kind)
     ("use_dvdcompare", "Also look up extras names on DVDCompare (reads its web pages)", "bool"),
     ("use_community", "Look discs up in the shared Shelfrip disc database", "bool"),
     ("shared_tmdb", "With no TMDB key of my own, use Shelfrip's shared key (asks TMDB through the Shelfrip server)", "bool"),
+    ("anidb_enabled", "Enable AniDB identification in Review", "bool"),
+    ("anidb_client", "Registered AniDB client name", "text"),
+    ("anidb_client_version", "Registered AniDB client version", "number"),
     ("share_discs", "Share what I file with the Shelfrip disc database (anonymous: disc fingerprint, title lengths and names only)", "bool"),
     ("makemkvcon_path", "MakeMKV command-line program", "text"),
     ("mkvtoolnix_dir", "MKVToolNix folder", "text"),
@@ -1394,6 +1397,8 @@ def _save_settings(values: dict) -> None:
                 raise ValueError("That isn't a folder Shelfrip can use. Pick one with Browse.")
             v = rel
         raw[key] = v
+    import anidb
+    anidb.validate_settings(raw)
     if password_changed and raw.get("opensubtitles_password"):
         import refsubs
         raw["opensubtitles_password"] = refsubs.protect(raw["opensubtitles_password"])

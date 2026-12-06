@@ -743,6 +743,66 @@ function render(){
   discs.forEach((p, i) => wire(p, i));
 }
 
+function anidbPanel(p){
+  return `<details class="anidb-panel" style="margin:12px 0"><summary>Choose an AniDB anime entry</summary>
+    <p class="help">Enable AniDB and configure your registered client in Settings → Names and lookups. Assign the disc's files explicitly; no TMDB season mapping is assumed.</p>
+    <div class="row" style="flex-wrap:wrap;gap:8px"><label>Title, alias or AniDB ID <input class="anidb-query" value="${esc(p.title)}"></label><button type="button" class="anidb-search">Search AniDB</button></div>
+    <div class="anidb-status" role="status"></div><div class="anidb-results"></div><div class="anidb-mapping"></div><div class="anidb-preview"></div></details>`;
+}
+function anidbMapping(p, anime){
+  return `<h3>${esc(anime.title)} (${esc(anime.type)}) · AniDB ${esc(anime.id)}</h3>
+    <p class="help">${anime.aliases.map(esc).join(' · ')}</p>
+    <label>File as <select class="anidb-kind"><option value="tv">TV/anime: regular episodes in Season 1, S-prefixed specials in Season 0</option><option value="movie">Movie: one regular episode as the feature</option></select></label>
+    <details><summary>AniDB episode list (${anime.episodes.length})</summary>${anime.episodes.map(e=>`<div><b>${esc(e.code)}</b> · ${esc(e.title)} <small>(type ${esc(e.type)})</small></div>`).join('')}</details>
+    <p>Enter codes from this entry (for example <b>1</b>, <b>S1</b>, or <b>1,2</b> for a combined file), <b>extra</b> to retain a file's custom name as an extra, or <b>skip</b>. For an existing split, enter one code per part. Mapping episodes replaces their proposed names; audio edits and split boundaries are retained.</p>
+    ${p.items.map((it,j)=>`<div style="padding:10px 0;border-top:1px solid var(--line);overflow-wrap:anywhere"><b>${esc(it.source)}</b> · ${esc(it.duration || '')}<div class="help">Current: ${esc(it.name)}</div>
+      <label>AniDB code(s), extra or skip <input class="anidb-code" data-j="${j}" value="${esc(it.action==='skip'?'skip':it.anidb_codes?.join(',') || (it.role==='extra'?'extra':''))}"></label></div>`).join('')}
+    <button type="button" class="anidb-build">Preview names and destinations</button>`;
+}
+function wireAnidb(el, p, apply){
+  const panel=$('.anidb-panel',el);
+  if(!panel) return;
+  const status=$('.anidb-status',panel), results=$('.anidb-results',panel), mapping=$('.anidb-mapping',panel), preview=$('.anidb-preview',panel);
+  let anime=null, payload=null, base=null;
+  panel.ontoggle=async()=>{if(panel.open){try{await api('/api/hold',{folder:p.folder});p.hold=true;}catch(e){status.textContent=e.message;}}};
+  const invalidate=()=>{payload=null;preview.innerHTML='';};
+  $('.anidb-search',panel).onclick=async()=>{
+    invalidate();mapping.innerHTML='';results.innerHTML='';status.textContent='Searching AniDB…';
+    try{
+      const r=await api('/api/anidb/search?q='+encodeURIComponent($('.anidb-query',panel).value));
+      status.textContent=r.results.length?'Choose the matching entry.':'No matching entries.';
+      results.innerHTML=r.results.map(a=>`<div class="result"><button type="button" data-aid="${esc(a.id)}">Select</button><b>${esc(a.title)}</b> · AniDB ${esc(a.id)}</div>`).join('');
+      results.querySelectorAll('[data-aid]').forEach(b=>b.onclick=async()=>{
+        invalidate();status.textContent='Loading AniDB episodes…';
+        try{
+          anime=(await api('/api/anidb/anime?id='+encodeURIComponent(b.dataset.aid))).anime;
+          mapping.innerHTML=anidbMapping(p,anime);status.textContent='Map each file, then preview the changes.';
+          mapping.oninput=invalidate;
+          $('.anidb-build',mapping).onclick=async()=>{
+            invalidate();status.textContent='Preparing preview…';
+            try{
+              el.dispatchEvent(new Event('change'));
+              base=JSON.stringify(p);
+              const assignments={};mapping.querySelectorAll('.anidb-code').forEach(input=>assignments[p.items[+input.dataset.j].source]=input.value);
+              const request={folder:p.folder,plan:JSON.parse(base),id:anime.id,kind:$('.anidb-kind',mapping).value,assignments};
+              const r=await api('/api/anidb/preview',request);
+              payload=request;
+              preview.innerHTML=`<h3>Proposed AniDB filing</h3>${r.plan.items.map(it=>`<div style="padding:8px 0;overflow-wrap:anywhere"><b>${esc(it.source)}</b> → ${it.action==='skip'?'Skip':esc(destOf(r.plan,it))}${it.split?.names ? `<div>${it.split.names.map(esc).join('<br>')}</div>`:''}</div>`).join('')}<p>Apply saves this review plan. Files are moved only when you choose File.</p><button type="button" class="anidb-apply">Apply AniDB match</button>`;
+              status.textContent='Check the new names, numbering and destinations before applying.';
+              $('.anidb-apply',preview).onclick=async()=>{
+                try{
+                  if(!payload || JSON.stringify(p)!==base) throw new Error('The review changed. Preview the AniDB mapping again first.');
+                  const saved=await api('/api/anidb/apply',payload);apply(saved.plan);
+                }catch(e){status.textContent=e.message;}
+              };
+            }catch(e){status.textContent=e.message;}
+          };
+        }catch(e){status.textContent=e.message;}
+      });
+    }catch(e){status.textContent=e.message;}
+  };
+}
+
 function card(p, i){
   const job = p.job;
   if (job && job.state === "done" && job.current !== "Discarded") return `<section class="celebrate" id="c${i}">
@@ -783,7 +843,7 @@ function card(p, i){
         ${poster(p.kind, p.tmdb_id, p.kind === "tv" ? p.season : null, p.title, "big")}
         <div class="info">
           <div class="row">${confChip(p)}<span class="chip">${kind}</span><span class="chip">${esc(p.format)}</span>
-            ${p.tmdb_id ? `<a class="chip" href="https://www.themoviedb.org/${p.kind==="tv"?"tv":"movie"}/${esc(p.tmdb_id)}" target="_blank" rel="noopener">TMDB ${esc(p.tmdb_id)}</a>` : `<span class="chip warnc">no TMDB match</span>`}
+            ${p.metadata_provider === "anidb" ? `<a class="chip" href="https://anidb.net/anime/${esc(p.provider_id)}" target="_blank" rel="noopener">AniDB ${esc(p.provider_id)} · AniDB order</a>` : p.tmdb_id ? `<a class="chip" href="https://www.themoviedb.org/${p.kind==="tv"?"tv":"movie"}/${esc(p.tmdb_id)}" target="_blank" rel="noopener">TMDB ${esc(p.tmdb_id)}</a>` : `<span class="chip warnc">no TMDB match</span>`}
             <span class="chip">disc: ${esc(p.disc_label)}</span></div>
           <div class="title">${esc(p.title)}${p.year ? ` (${esc(p.year)})` : ""}${p.kind === "tv" && epRange(p) ? `<div style="color:var(--muted);font-size:18px;font-weight:500;margin-top:2px">${esc(epRange(p))}</div>` : ""}</div>
           <div class="blurb" style="color:var(--muted);max-width:640px;font-size:13px"></div>
@@ -791,6 +851,7 @@ function card(p, i){
           <div class="row"><span>Does the cover match the disc in your hand?</span><button class="chg">No, pick the right one</button></div>
         </div>
       </div>
+      ${anidbPanel(p)}
       <div class="search">
         <div class="row">
           <select class="skind"><option value="movie" ${p.kind!=="tv"?"selected":""}>Movie</option><option value="tv" ${p.kind==="tv"?"selected":""}>TV show</option></select>
@@ -807,9 +868,9 @@ function card(p, i){
         ${p.dvdcompare_url ? `<a href="${esc(p.dvdcompare_url)}" target="_blank" rel="noopener" style="font-size:12px">DVDCompare page</a>` : ""}</div>` : ""}
       <div class="row">
         <label class="f libdir">Folder <input class="lib" value="${esc(p.library_dir)}"></label>
-        ${p.kind === "tv" ? `<label class="f">Season <input class="season" type="number" min="0" value="${p.season}" style="width:64px"></label>
+        ${p.kind === "tv" ? `<label class="f">Season <input class="season" type="number" min="0" ${p.metadata_provider === "anidb" ? "disabled" : ""} value="${p.season}" style="width:64px"></label>
           <label class="f">First episode <input class="first" type="number" min="1" value="${(p.items.find(it => it.role === "episode" && it.season !== 0) || {}).episode || 1}" style="width:72px"></label>
-          <button class="renum" title="Number the episodes in order from the first episode, with TMDB's titles">Renumber</button>` : ""}
+          <button class="renum" title="Number the episodes in order from the first episode, with ${p.metadata_provider === 'anidb' ? 'AniDB' : 'TMDB'} titles">Renumber</button>` : ""}
       </div>
     </div>
     <div class="tablewrap"><table>
@@ -1020,10 +1081,10 @@ function wire(p, i){
     const season = +m[1], ep = +m[2];
     if (was && +was[1] === season && +was[2] === ep) return;
     try {
-      const r = await api("/api/epnames", {folder:p.folder, plan:{title:p.title, year:p.year, tmdb_id:p.tmdb_id}, season, episodes:[ep]});
+      const r = await api("/api/epnames", {folder:p.folder, plan:{title:p.title, year:p.year, tmdb_id:p.tmdb_id, metadata_provider:p.metadata_provider, provider_id:p.provider_id, anidb:p.anidb}, season, episodes:[ep]});
       const full = r.names[ep];
       if (full && / - s\d+e\d+ - /i.test(full)) apply(full, season, ep);
-      else msg.textContent = `TMDB has no s${pad(season)}e${pad(ep)} for this show.`;
+      else msg.textContent = `${p.metadata_provider === "anidb" ? "AniDB" : "TMDB"} has no s${pad(season)}e${pad(ep)} for this show.`;
     } catch(e){ msg.textContent = e.message; }
   };
   el.querySelectorAll(".nm").forEach(n => n.onchange = () => {
@@ -1040,7 +1101,7 @@ function wire(p, i){
     const moves = dialogueMoves(p);
     el.dispatchEvent(new Event("change"));
     try {
-      const r = await api("/api/epnames", {folder:p.folder, plan:{title:p.title, year:p.year, tmdb_id:p.tmdb_id}, season:p.season, episodes:moves.map(m => m.ep)});
+      const r = await api("/api/epnames", {folder:p.folder, plan:{title:p.title, year:p.year, tmdb_id:p.tmdb_id, metadata_provider:p.metadata_provider, provider_id:p.provider_id, anidb:p.anidb}, season:p.season, episodes:moves.map(m => m.ep)});
       moves.forEach(m => {
         const it = p.items[m.j], full = r.names[m.ep];
         if (!full) return;
@@ -1056,9 +1117,9 @@ function wire(p, i){
     const season = it.season ?? p.season;
     el.dispatchEvent(new Event("change"));
     try {
-      const r = await api("/api/epnames", {folder:p.folder, plan:{title:p.title, year:p.year, tmdb_id:p.tmdb_id}, season, episodes:[ep]});
+      const r = await api("/api/epnames", {folder:p.folder, plan:{title:p.title, year:p.year, tmdb_id:p.tmdb_id, metadata_provider:p.metadata_provider, provider_id:p.provider_id, anidb:p.anidb}, season, episodes:[ep]});
       const full = r.names[ep];
-      if (!full) { msg.textContent = `TMDB has no s${pad(season)}e${pad(ep)} for this show.`; return; }
+      if (!full) { msg.textContent = `${p.metadata_provider === "anidb" ? "AniDB" : "TMDB"} has no s${pad(season)}e${pad(ep)} for this show.`; return; }
       if (k === null) {
         Object.assign(it, {name: full, season, episode: ep, episodes: [ep]});
         if (it.note && /TMDB|check the episode number/i.test(it.note)) it.note = "";
@@ -1106,7 +1167,7 @@ function wire(p, i){
   el.querySelectorAll(".spn").forEach(s => s.onchange = async () => {
     const it = p.items[s.dataset.j];
     try {
-      const r = await api("/api/resplit", {folder:p.folder, plan:{title:p.title, year:p.year, tmdb_id:p.tmdb_id}, item:it, count:+s.value});
+      const r = await api("/api/resplit", {folder:p.folder, plan:{title:p.title, year:p.year, tmdb_id:p.tmdb_id, metadata_provider:p.metadata_provider, provider_id:p.provider_id, anidb:p.anidb}, item:it, count:+s.value});
       if (r.error){ msg.textContent = r.error; return; }
       it.split = r.split; it.split.skip = []; it.episodes = r.episodes; it.episode = r.episodes[0];
       it.name = it.name.replace(/ - s(\d+)e\d+(?:-e\d+)?/i, (m, ss) => ` - s${ss}e${pad(r.episodes[0])}-e${pad(r.episodes[r.episodes.length-1])}`);
@@ -1129,6 +1190,7 @@ function wire(p, i){
   if (renum) renum.onclick = async () => {
     const eps = p.items.filter(it => it.role === "episode" && it.season !== 0 && it.action === "move");
     if (!eps.length) return;
+    const previous = eps.map(it=>({season:it.season,episode:it.episode,episodes:it.episodes}));
     let n = +$(".first", el).value || eps[0].episode || 1;
     const all = [];
     for (const it of eps){
@@ -1137,8 +1199,11 @@ function wire(p, i){
       all.push(...it.episodes); n += cnt;
     }
     let names = {};
-    try { names = (await api("/api/epnames", {folder:p.folder, plan:{title:p.title, year:p.year, tmdb_id:p.tmdb_id}, season:p.season, episodes:all})).names; }
-    catch(e){ msg.textContent = "Couldn't get TMDB titles: " + e.message; }
+    try { names = (await api("/api/epnames", {folder:p.folder, plan:{title:p.title, year:p.year, tmdb_id:p.tmdb_id, metadata_provider:p.metadata_provider, provider_id:p.provider_id, anidb:p.anidb}, season:p.season, episodes:all})).names; }
+    catch(e){
+      msg.textContent = "Couldn't get episode titles: " + e.message;
+      if(p.metadata_provider === 'anidb'){eps.forEach((it,j)=>Object.assign(it,previous[j]));return;}
+    }
     const prefix = safe(p.title + (p.year ? ` (${p.year})` : ""));
     const nm = e => names[e] || `${prefix} - s${pad(p.season)}e${pad(e)}`;
     for (const it of eps){
@@ -1159,6 +1224,7 @@ function wire(p, i){
       Object.assign(p, r.plan); rerender();
     } catch(e){ msg.textContent = e.message; }
   };
+  wireAnidb(el,p,plan=>{discs[i]=plan;p=plan;rerender();});
   $(".chg", el).onclick = () => $(".search", el).classList.toggle("open");
   $(".sgo", el).onclick = async () => {
     const res = $(".sres", el); res.textContent = "Searching…";
@@ -1607,7 +1673,8 @@ const BAND = {uhd:"4K ULTRA HD", bd:"BLU-RAY", dvd:"DVD", cd:""};
 function collection(g){
   const out = [], sets = {};
   g.spines.forEach((sp, k) => {
-    const key = sp.kind === "tv" && sp.tmdb_id && sp.season != null ? `${sp.tmdb_id}:${sp.season}` : null;
+    const identity = sp.metadata_provider === "anidb" ? `anidb:${sp.provider_id}` : sp.tmdb_id ? `tmdb:${sp.tmdb_id}` : "";
+    const key = sp.kind === "tv" && identity && sp.season != null ? `${identity}:${sp.season}` : null;
     let it = key && sets[key];
     if (!it){ it = {...sp, discs:[], eps:[], extras:0, minutes:0, xp:0, k}; out.push(it); if (key) sets[key] = it; }
     it.discs.push(sp); it.eps.push(...(sp.episodes || [])); it.extras += sp.extras || 0; it.minutes += sp.minutes || 0; it.xp += sp.xp || 0;
@@ -1670,8 +1737,8 @@ async function discDialog(it){
       <p class="blurb" style="margin:0;color:var(--muted);font-size:13px"></p>
       <dl class="facts">${facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(String(v))}</dd>`).join("")}</dl>
       <div class="row"><button id="dlgclose" class="primary">Close</button>
-        ${it.kind === "movie" && it.discs.length === 1 && it.discs[0].folder ? `<button id="dlgfix">Wrong movie?</button>` : ""}
-        ${it.kind === "tv" && it.discs.every(x => x.folder) ? `<button id="dlgfix">Wrong show or season?</button>` : ""}</div>
+        ${it.metadata_provider !== "anidb" && it.kind === "movie" && it.discs.length === 1 && it.discs[0].folder ? `<button id="dlgfix">Wrong movie?</button>` : ""}
+        ${it.metadata_provider !== "anidb" && it.kind === "tv" && it.discs.every(x => x.folder) ? `<button id="dlgfix">Wrong show or season?</button>` : ""}</div>
       <div id="dlgfixbox" class="hide" style="display:grid;gap:8px">
         <span style="color:var(--muted);font-size:13px">${it.kind === "tv"
           ? `Pick the right show, then the season. ${it.discs.length > 1 ? `All ${it.discs.length} discs' episodes` : "Its episodes"} and extras in ${esc(SERVER_NAME)} are moved and renamed`
@@ -2075,7 +2142,10 @@ const SET_GROUPS = [
     ["forced_subtitles", "Show forced subtitles automatically", "The lines shown when characters speak another language."],
   ]},
   {id:"names", name:"Names and lookups", icon:"M4 6h16M4 12h10M4 18h7", intro:"Where movie, episode and extras names come from.", items:[
-    ["tmdb_api_key", "Your own TMDB key", "Optional: TMDB is where every movie and episode name comes from, and Shelfrip has a shared key. Your own free key is a backup if the shared one is busy, and sends your searches to TMDB directly.", {link:"https://www.themoviedb.org/settings/api", linkText:"Get a free key"}],
+    ["anidb_enabled", "Use AniDB in Review", "Choose an anime entry and explicitly map its episodes before filing. Regular episodes use Season 1; S-prefixed specials use Season 0. No automatic cross-provider mapping."],
+    ["anidb_client", "Registered AniDB client name", "Register your own HTTP API client; do not use another application’s name.", {link:"https://wiki.anidb.net/HTTP_API_Definition", linkText:"AniDB API setup"}],
+    ["anidb_client_version", "Registered AniDB client version", "The numeric version registered for that client.", {short:1}],
+    ["tmdb_api_key", "Your own TMDB key", "Optional: TMDB supplies the default movie and episode names, and Shelfrip has a shared key. Your own free key is a backup if the shared one is busy, and sends your searches to TMDB directly.", {link:"https://www.themoviedb.org/settings/api", linkText:"Get a free key"}],
     ["shared_tmdb", "Use Shelfrip's shared TMDB key", "When you haven't added a key of your own. Searches go to TMDB through the Shelfrip server, which doesn't keep them.", {adv:1}],
     ["use_community", "Use the shared Shelfrip disc database", "Discs other people have already named are recognised straight away."],
     ["share_discs", "Share what I file", "Anonymous: only the disc's fingerprint, title lengths and the names you chose. Makes the next person's rip of the same disc more reliable."],

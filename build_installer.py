@@ -30,13 +30,13 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent   # where the sources are read from (see clean_source)
 OUT = HERE / "installer"
 NAME = "Shelfrip"
-MODULES = ["app", "review", "identify", "rip_all", "split", "music", "plex", "extras", "discdb",
+MODULES = ["app", "review", "identify", "anidb", "rip_all", "split", "music", "plex", "extras", "discdb",
            "catalog", "crosscheck", "naming", "paths", "community", "desktop", "progress", "health", "tidy", "dupes", "trouble", "importer", "ripfiles",
            "subcheck", "epmatch", "refsubs", "handbrake", "processes", "background",
            "linux_support", "linux_tray", "linux_keyring", "linux_window", "linux_install", "linux_update"]
 PORTABLE_NOTE = ("This file makes Shelfrip portable: it keeps your settings, shelf and disc database in this\r\n"
                  "folder instead of %APPDATA%\\Shelfrip. Delete it to use the same settings as an installed Shelfrip.\r\n")
-SHIP = ["README.md", "LICENSE.txt", "THIRD-PARTY-NOTICES.txt"]
+SHIP = ["README.md", "LICENSE.txt", "THIRD-PARTY-NOTICES.txt", "docs/anidb.md"]
 
 
 def clean_source() -> Path:
@@ -117,6 +117,7 @@ def main() -> int:
     app_dir = dist / NAME
     for f in SHIP:
         if (HERE / f).exists():
+            (app_dir / f).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(HERE / f, app_dir / f)
     for tool in ("mkvtoolnix", "cyanrip"):  # empty folders (with how-to) for portable tool copies
         (app_dir / "tools" / tool).mkdir(parents=True, exist_ok=True)

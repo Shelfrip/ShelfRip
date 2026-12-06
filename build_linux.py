@@ -7,7 +7,7 @@ import re
 import sys
 import tarfile
 
-MODULES = ("app review identify rip_all split music plex extras discdb catalog crosscheck naming paths "
+MODULES = ("app review identify anidb rip_all split music plex extras discdb catalog crosscheck naming paths "
            "community desktop progress health tidy dupes trouble importer ripfiles subcheck epmatch refsubs "
            "handbrake processes background linux_support linux_tray linux_keyring linux_window linux_install linux_update").split()
 
@@ -15,7 +15,7 @@ MODULES = ("app review identify rip_all split music plex extras discdb catalog c
 def build(source: Path, output: Path) -> Path:
     version = re.search(r'^APP_VERSION = "([^"]+)"', (source / "paths.py").read_text(), re.M)[1]
     files = {name + ".py": (source / (name + ".py")).read_bytes() for name in MODULES}
-    for name in ("review.html", "README.md", "LICENSE.txt", "THIRD-PARTY-NOTICES.txt", "docs/linux.md"):
+    for name in ("review.html", "README.md", "LICENSE.txt", "THIRD-PARTY-NOTICES.txt", "docs/linux.md", "docs/anidb.md"):
         if (source / name).is_file():
             files[name] = (source / name).read_bytes()
     manifest = {"version": version, "files": {n: hashlib.sha256(b).hexdigest() for n, b in sorted(files.items())}}
