@@ -727,11 +727,11 @@ def rip_all_cheaper(cfg: dict, disc: dict, todo: list[dict], listed: list[dict],
     return True
 
 
-def wait_for_picks(device: str, label: str, st: dict) -> set[int] | None:
+def wait_for_picks(device: str, label: str, st: dict, disc: dict | None = None) -> set[int] | None:
     """Wait until you choose this disc's titles on its drive card (choose(device, ids)). Returns
     the title ids to rip, or None if the rip was cancelled meanwhile."""
     ev = threading.Event()
-    PICKS[device] = {"event": ev, "ids": None}
+    PICKS[device] = {"event": ev, "ids": None, "disc": disc}
     st.update(state="choosing", message="Choose the titles to rip, then press Rip", phase="")
     log(f"{device} [{label}] waiting for you to choose the titles to rip")
     for cb in ON_CHOOSE:
@@ -750,13 +750,27 @@ def wait_for_picks(device: str, label: str, st: dict) -> set[int] | None:
         PICKS.pop(device, None)
 
 
-def choose(device: str, ids) -> bool:
+def choose(device: str, ids, track_options: dict | None = None) -> bool:
     """The titles you ticked on a drive that's waiting for them. False if it isn't waiting."""
     pick = PICKS.get(device)
     if not pick:
         return False
+    if track_options is not None:
+        update_track_options(device, track_options)
     pick["ids"] = [int(i) for i in ids]
     pick["event"].set()
+    return True
+
+
+def update_track_options(device: str, values: dict) -> bool:
+    import track_selection
+    prefs = track_selection.preferences(values)
+    pick = PICKS.get(device)
+    if not pick:
+        return False
+    STATUS[device]["track_preferences"] = prefs
+    if pick.get("disc"):
+        STATUS[device]["titles"] = title_summary(pick["disc"], prefs)
     return True
 
 
@@ -775,8 +789,10 @@ def apply_picks(disc: dict, picked: set[int]) -> int:
     return out
 
 
-def title_summary(disc: dict) -> list[dict]:
+def title_summary(disc: dict, prefs: dict | None = None) -> list[dict]:
     """Each title MakeMKV found, with its length, size and tracks, for the drive card."""
+    import track_selection
+    prefs = prefs or track_selection.preferences({})
     out = []
     for t in disc.get("titles") or []:
         streams = t.get("streams") or []
@@ -790,6 +806,7 @@ def title_summary(disc: dict) -> list[dict]:
             "id": t.get("title_id"), "length": t.get("duration") or "", "size": t.get("size_bytes") or 0,
             "chapters": t.get("chapters") or 0, "source": t.get("source_file") or "",
             "video": " ".join(x for x in (video.get("codec") or "", video.get("resolution") or "") if x),
+            "track_preview": track_selection.preview(streams, prefs),
             "audio": [name(s) for s in audio], "subtitles": [s.get("lang_name") or s.get("lang3") or "" for s in subs],
             "skip": t.get("skip_reason") or ("a copy of the feature" if "skipped_duplicate_of" in t else ""),
         })
@@ -1012,17 +1029,27 @@ def rip_disc(cfg: dict, drive: dict) -> dict:
             log(f"{device} [{label}] {what} left out ({saved_min} min of video, {saved_gb:.1f} GB)")
 
     # 1c. optional: wait for you to choose the titles on the drive card (pre-ticked from the plan above)
-    st["titles"] = title_summary(disc)  # what's on the disc, for the drive card
-    if cfg.get("choose_titles") and disc["titles"] and not st.get("cancel"):
-        picked = wait_for_picks(device, label, st)
+    import track_selection
+    prefs = track_selection.preferences(cfg)
+    st["track_preferences"] = prefs
+    st["titles"] = title_summary(disc, prefs)  # what's on the disc, for the drive card
+    if (cfg.get("choose_titles") or cfg.get("choose_tracks")) and disc["titles"] and not st.get("cancel"):
+        picked = wait_for_picks(device, label, st, disc)
         if picked is None:
             st.update(state="cancelled", message="cancelled", cancel=False, phase="")
             log(f"{device} [{label}] cancelled while choosing titles")
             return {}
+        prefs = track_selection.preferences(st["track_preferences"])
         n_out = apply_picks(disc, picked)
-        st["titles"] = title_summary(disc)
+        st["titles"] = title_summary(disc, prefs)
         st.update(state="ripping", message=f"{n_titles - n_out} titles to rip ({n_out} left out)")
         log(f"{device} [{label}] ripping {n_titles - n_out} of {n_titles} titles you chose")
+
+    disc["track_preferences"] = prefs
+    if prefs["track_filter_enabled"]:
+        import split
+        if not split.tool(cfg, "mkvmerge"):
+            raise RuntimeError("Track selection needs MKVToolNix (mkvmerge). Install it or turn track filtering off.")
 
     # 2. rip the titles
     last_pct = [-10]
@@ -1062,7 +1089,8 @@ def rip_disc(cfg: dict, drive: dict) -> dict:
     todo = list(wanted)
     if resume:
         ripfiles.match_files(out_dir, disc, cfg)
-        done = [t for t in todo if title_complete(cfg, out_dir / t["output_file"], t)]
+        done = [t for t in todo if not track_selection.needs_rerip(out_dir / t["output_file"], prefs)
+                and title_complete(cfg, out_dir / t["output_file"], t)]
         todo = [t for t in todo if t not in done]
         log(f"{device} [{label}] continuing an unfinished rip: {len(done)} title(s) already done, "
             f"{len(todo)} to rip")
@@ -1118,6 +1146,15 @@ def rip_disc(cfg: dict, drive: dict) -> dict:
                    f"place), kept as they are: check them in Review" if still else ""))
     errs = read_errors(out_dir / "rip.log")
     disc["read_errors"], disc["damaged_files"] = errs["count"], errs["files"]
+
+    if not cancelled and prefs["track_filter_enabled"]:
+        for title in wanted:
+            path = out_dir / title["output_file"]
+            if path.is_file():
+                st.update(state="filtering", message=f"Keeping selected tracks in {path.name}")
+                title["retained_streams"] = track_selection.filter_file(
+                    path, cfg, prefs, device=device, cancelled=lambda: bool(st.get("cancel")))
+        cancelled = st.get("cancel")
 
     # 3. record what actually landed on disk
     mkvs = {p.name: p.stat().st_size for p in out_dir.glob("*.mkv")}
@@ -1213,6 +1250,9 @@ def cancel(device: str) -> bool:
     """Stop the rip running on a drive. Its partial folder is left for you to delete."""
     proc = PROCS.get(device)
     if not proc:
+        if STATUS.get(device, {}).get("state") == "filtering":
+            STATUS[device]["cancel"] = True
+            return True
         if device in PICKS:  # waiting for you to choose titles: nothing is running yet
             STATUS.setdefault(device, {})["cancel"] = True
             PICKS[device]["event"].set()

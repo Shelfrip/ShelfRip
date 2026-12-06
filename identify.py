@@ -1832,7 +1832,7 @@ def attach_audio(plan: dict, folder: Path, disc: dict) -> None:
 
     Sure: the disc marks the track as director's comments, or its name says commentary.
     Guessed: when DVDCompare lists commentaries, extra stereo tracks in the film's language
-    after the main surround track. Every track and subtitle is kept either way."""
+    after the main surround track. Track-retention preferences are applied before this step."""
     by_file = {t.get("output_file"): t for t in disc.get("titles", [])}
     if any(t.get("streams") and not any("desc" in s for s in t["streams"]) for t in by_file.values()):
         try:  # older rips: re-read MakeMKV's scan for the track details
@@ -1849,7 +1849,8 @@ def attach_audio(plan: dict, folder: Path, disc: dict) -> None:
         shared = it.pop("shared_audio", None) or []  # from the Shelfrip disc database (apply_discdb)
         if it.get("role") not in ("main", "edition", "episode"):
             continue
-        streams = [s for s in (by_file.get(it["source"]) or {}).get("streams", []) if s.get("type") == "Audio"]
+        source = by_file.get(it["source"]) or {}
+        streams = [s for s in source.get("retained_streams", source.get("streams", [])) if s.get("type") == "Audio"]
         if not streams:
             continue
         audio = []

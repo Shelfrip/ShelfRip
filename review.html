@@ -1247,6 +1247,7 @@ const stateText = d => {
     : "Filing was cut off · it picks up again by itself" + (d.filing.current ? ` (${d.filing.current})` : "");
   if (d.filed) return `Filed into ${SERVER_NAME} · on your shelf`;
   if (d.ripping && d.state === "choosing") return "Choose the titles to rip, then press Rip";
+  if (d.ripping && d.state === "filtering") return d.message || "Keeping selected audio and subtitle tracks…";
   if (d.ripping && d.state === "scanning") return "Reading the disc…" + (d.phase ? ` (MakeMKV: ${d.phase})` : "");
   // before saving, each MakeMKV run opens and analyses the disc again: say so instead of a stuck percentage
   if (d.ripping && d.phase) return `Ripping ${pctOf(d)}% · MakeMKV is reading the disc first: ${d.phase}` + (d.progress ? ` · ${gb(d.progress.done)} of ${gb(d.progress.total)} saved` : "");
@@ -1368,6 +1369,7 @@ function damagedBox(st){
 const OPENT = new Set();  // drive cards whose title list is open (kept open across refreshes)
 const TSCROLL = {};  // how far each drive's title list is scrolled, sideways and down (kept across refreshes)
 let DRIVES_HELD = null, DRIVES_DRAG = false;  // a refresh that came while you were dragging a scroll bar
+const TRACK_PREFS = {};
 const PICK = {};  // drives waiting for you to choose titles: {device: {label, ids: Set}} (kept across refreshes)
 const choosing = d => d.ripping && d.state === "choosing" && d.rip_label === d.label;
 function picksOf(d){
@@ -1379,6 +1381,33 @@ const pickLabel = (d, ids) => { const n = ids.size, size = (d.titles||[]).filter
   return n ? `Rip ${n} title${n === 1 ? "" : "s"} (${gb(size)})` : "Tick a title to rip"; };
 // What MakeMKV found on the disc: each title's length, size and tracks, and what's left out.
 // While the drive waits for you to choose, each title gets a tick box (pre-ticked from Shelfrip's plan).
+function trackPrefs(d){
+  const old = TRACK_PREFS[d.device];
+  if (!old || old.label !== d.label) TRACK_PREFS[d.device] = {label:d.label, values:{...(d.track_preferences || {})}};
+  return TRACK_PREFS[d.device].values;
+}
+function trackChoices(d){
+  if (!choosing(d) || !d.track_preferences) return "";
+  const prefs = trackPrefs(d);
+  const check = (key, label) => `<label class="chk"><input type="checkbox" data-topt="${key}" ${prefs[key] ? "checked" : ""}>${label}</label>`;
+  const language = (key, label) => `<label style="display:grid;gap:4px">${label}<input data-topt="${key}" value="${esc(prefs[key] || "")}" placeholder="All languages" style="width:100%;min-width:0"></label>`;
+  const flags = t => [t.forced ? "forced" : "", t.sdh ? "SDH" : "", t.commentary ? "commentary" : "", t.description_audio ? "audio description" : ""].filter(Boolean).join(", ");
+  const preview = (d.titles || []).map(t => `<details><summary>Title ${t.id}: expected tracks</summary><ul style="padding-left:20px;overflow-wrap:anywhere">${(t.track_preview || []).map(x =>
+    `<li>${x.keep ? "Keep" : "Exclude"}: ${esc(x.kind)} · ${esc(x.language)} · ${esc(x.description)}${flags(x) ? ` (${flags(x)})` : ""}</li>`).join("")}</ul></details>`).join("");
+  return `<details open class="track-choices" data-track-device="${esc(d.device)}"><summary>Audio and subtitles for this disc</summary>
+    <div style="display:grid;gap:10px;margin-top:10px">
+      ${check("track_filter_enabled", "Filter tracks for this disc")}
+      ${language("keep_audio_languages", "Audio languages (e.g. eng,jpn; empty = all)")}
+      ${language("keep_subtitle_languages", "Subtitle languages (empty = all; none = no full subtitles)")}
+      ${check("keep_forced_tracks", "Always keep known forced subtitles in every language")}
+      ${check("keep_commentary_tracks", "Keep commentary audio")}
+      ${check("keep_description_tracks", "Keep audio description")}
+      ${check("keep_sdh_tracks", "Keep SDH subtitles")}
+      <button data-track-preview="${esc(d.device)}">Update track preview</button>
+      <p class="help">These choices apply only to this disc. Filtering copies the selected tracks after ripping, without re-encoding, and needs temporary space for another copy of each file. MakeMKV's own settings determine which tracks are available. Forced, SDH and commentary labels depend on the disc metadata.</p>
+      ${preview}
+    </div></details>`;
+}
 function titleList(d){
   const ts = d.titles || [];
   if (!ts.length || d.rip_label !== d.label) return "";
@@ -1417,6 +1446,7 @@ function driveCard(d){
     </div>
     ${busy || d.progress ? `<div class="bar"><i style="width:${pc}%"></i></div>` : ""}
     ${titleList(d)}
+    ${trackChoices(d)}
     ${d.stuck && d.ripping ? `<div class="warn stuck"><b>This disc seems stuck.</b> ${esc(d.stuck)} Stop the rip, clean the disc, then click Rip again.</div>` : ""}
     ${d.loaded && fil ? `<div class="row">
       ${m && m.folder ? `<button data-review="${esc(m.folder)}">See filing</button>` : ""}<button data-act="eject" data-dev="${esc(d.device)}" title="Filing works from the rip folder, so the disc can come out">Eject</button>
@@ -1451,6 +1481,7 @@ function queueCards(){
 }
 function renderDrives(j){
   const el = $("#drivesTab");
+  if (document.activeElement && el.contains(document.activeElement) && document.activeElement.matches(".track-choices input")) return;
   if (DRIVES_DRAG){ DRIVES_HELD = j; return; }  // redrawing mid-drag would snap the scroll bar back
   const open = document.activeElement && el.contains(document.activeElement) ? document.activeElement.id : "";
   const cards = j.drives.map(driveCard).join("") || `<p class="empty">No disc drives found yet…</p>`;
@@ -1516,11 +1547,23 @@ function renderDrives(j){
       syncPick(dev);
     };
   });
+  el.querySelectorAll("[data-topt]").forEach(input => input.oninput = () => {
+    const dev = input.closest("[data-track-device]").dataset.trackDevice;
+    trackPrefs(j.drives.find(d => d.device === dev))[input.dataset.topt] = input.type === "checkbox" ? input.checked : input.value;
+  });
+  el.querySelectorAll("[data-track-preview]").forEach(button => button.onclick = async () => {
+    const dev = button.dataset.trackPreview;
+    try {
+      const result = await api("/api/rip", {action:"track_preview", device:dev, track_options:trackPrefs(j.drives.find(d => d.device === dev))});
+      if (result.error) toast("Couldn't preview tracks", result.error);
+      else if (result.drives) renderDrives(result);
+    } catch (e) { toast("Couldn't preview tracks", String(e.message || e)); }
+  });
   el.querySelectorAll("[data-pick]").forEach(b => b.onclick = async () => {
     const dev = b.dataset.pick, ids = [...(PICK[dev] ? PICK[dev].ids : [])].sort((x, y) => x - y);
     b.disabled = true;
-    const r = await api("/api/rip", {action:"choose", device:dev, ids});
-    if (r.error) alert(r.error); else delete PICK[dev];
+    const r = await api("/api/rip", {action:"choose", device:dev, ids, track_options:trackPrefs(j.drives.find(d => d.device === dev))});
+    if (r.error) alert(r.error); else { delete PICK[dev]; delete TRACK_PREFS[dev]; }
     renderDrives(r.drives ? r : j);
   });
   el.querySelectorAll("details[data-tdev]").forEach(x => {
@@ -2058,6 +2101,14 @@ const SET_GROUPS = [
     ["check_plex_before_rip", "Skip discs you already have", "If your library already has it in the same or better quality, the disc isn't ripped. You can still click Rip anyway."],
     ["retry_failed_titles", "Retry titles that hit read errors", "Tries once more before giving up on a scratched section."],
     ["skip_duplicate_features", "Rip each movie or episode only once", "Some discs list the movie several times (often as decoys) or every scene of it as a title of its own, and TV discs often list each episode twice or add a Play All of every episode. Leaves out copies that are the same video and tracks, copies a disc database says aren't the real one, scene-by-scene titles, and a TV disc's Play All when its episodes are on the disc too. Different cuts, language versions and named extras are still ripped."],
+    ["choose_tracks", "Review audio and subtitles before each rip", "After scanning, pause on the drive card to preview retained tracks and change language/category preferences for this disc."],
+    ["track_filter_enabled", "Filter audio and subtitle tracks", "Removes unwanted tracks losslessly after MakeMKV finishes. Requires MKVToolNix and temporary space for another copy of each file. Off preserves MakeMKV's output."],
+    ["keep_audio_languages", "Audio languages to keep", "Comma-separated codes such as eng,jpn. Empty keeps all languages. If no audio matches, filtering stops and keeps the original file.", {when:"track_filter_enabled"}],
+    ["keep_subtitle_languages", "Subtitle languages to keep", "Empty keeps all; none removes full subtitles. Known forced subtitles are still kept when the option below is on.", {when:"track_filter_enabled"}],
+    ["keep_forced_tracks", "Always keep known forced subtitles", "Keep foreign-dialogue tracks in every language, even when excluded by language or SDH preferences. Unlabelled tracks cannot reliably be identified as forced.", {when:"track_filter_enabled"}],
+    ["keep_commentary_tracks", "Keep commentary audio", "Within the selected languages. Classification uses track flags and names when available.", {when:"track_filter_enabled"}],
+    ["keep_description_tracks", "Keep audio description", "Within the selected languages, when identified by flags or track names.", {when:"track_filter_enabled"}],
+    ["keep_sdh_tracks", "Keep SDH subtitles", "Within the selected languages. The forced-subtitle preference takes priority.", {when:"track_filter_enabled"}],
     ["choose_titles", "Let me choose the titles before each rip starts", "After reading a disc, Shelfrip waits on its drive card with the titles it would rip already ticked. Tick or untick any, then press Rip. Leave it off to rip straight away."],
     ["eject_when_done", "Eject as soon as the rip finishes", "Normally the disc stays in until you file it, so you can check its extras."],
     ["min_length_seconds", "Ignore titles shorter than", "Menus, logos and warnings.", {unit:"seconds", adv:1}],

@@ -60,8 +60,9 @@ server expects it.
   subtitles from OpenSubtitles.com" and sign in with a free account (20 downloads a day): each
   episode's subtitles are downloaded once, kept on your PC, used only for matching, and never shared
   or added to your rips.
-- **Keeps every audio and subtitle track**, names commentary tracks, and makes your language the
-  default.
+- **Preserves MakeMKV audio and subtitle tracks by default**, names commentary tracks, and makes
+  your language the default. Optional [track-selection preferences](docs/track-selection.md) let you
+  exclude languages, commentary, audio description or SDH subtitles, with a per-disc preview.
 - **Lets you check everything first.** Nothing moves until you've seen the names. You can change the
   match, rename an extra, or Keep and Skip titles. Discs that match with full confidence can be filed
   on their own after 15 minutes.
