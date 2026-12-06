@@ -994,6 +994,17 @@ def setup_check() -> list[dict]:
 REPORT: dict = {"state": "none"}
 
 
+def report_media_server(cfg: dict) -> dict:
+    """Only query an integration that belongs to the selected media server."""
+    if naming.server(cfg) != "plex":
+        return {"unsupported": True, "server_name": naming.server_name(cfg)}
+    import plex
+    try:
+        return plex.audit(cfg)
+    except Exception as exc:
+        return {"error": str(exc)}
+
+
 def build_report() -> None:
     """Episode gaps, titles owned in several formats, and what Plex hasn't matched right."""
     import re as _re
@@ -1060,12 +1071,8 @@ def build_report() -> None:
             if seasons or len(e["formats"]) > 1:
                 tv_rows.append({"title": e["title"], "year": e["year"], "formats": sorted(e["formats"], key=rank, reverse=True),
                                 "seasons": seasons})
-        REPORT["step"] = "Asking Plex what it matched"
-        try:
-            import plex
-            audit = plex.audit(cfg)
-        except Exception as exc:
-            audit = {"error": str(exc)}
+        REPORT["step"] = "Checking the media-server integration"
+        audit = report_media_server(cfg)
         REPORT.update(state="done", built=time.strftime("%Y-%m-%d %H:%M"), dup_movies=dup_movies, tv=tv_rows,
                       plex=audit, counts={"movies": len(movies), "shows": len(shows)})
     except Exception as exc:

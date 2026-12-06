@@ -1792,7 +1792,7 @@ async function loadReport(start){
   const el = $("#reportBox");
   const r = start ? await api("/api/report", {}) : await api("/api/report");
   const head = `<div class="toolbar"><h2>Library report</h2>
-      <span style="color:var(--muted)">${r.state === "done" ? `Built ${esc(r.built)} · ${r.counts.movies} movies, ${r.counts.shows} shows` : r.state === "running" ? esc(r.step || "Working…") : "Episode gaps, titles in several formats, and anything Plex hasn't matched right."}</span>
+      <span style="color:var(--muted)">${r.state === "done" ? `Built ${esc(r.built)} · ${r.counts.movies} movies, ${r.counts.shows} shows` : r.state === "running" ? esc(r.step || "Working…") : "Episode gaps, titles in several formats, and available media-server checks."}</span>
       <span style="flex:1"></span><button class="primary" id="mkrep" ${r.state === "running" ? "disabled" : ""}>${r.state === "done" ? "Rebuild" : "Build report"}</button></div>`;
   let body = "";
   if (r.state === "error") body = `<div class="warn">${esc(r.error)}</div>`;
@@ -1807,7 +1807,9 @@ async function loadReport(start){
     const px = r.plex || {};
     const pr = px.off ? `<tr><td style="color:var(--muted)">Add your Plex address and token in Settings to include this.</td></tr>` : px.error ? `<tr><td class="err">${esc(px.error)}</td></tr>` :
       [...(px.movies||[]), ...(px.shows||[])].map(x => `<tr><td>${esc(x.title)}${x.year ? ` (${x.year})` : ""}</td><td style="color:var(--muted)">${esc(x.section)} · ${esc(x.folder)}</td><td class="err">${esc(x.problem)}</td></tr>`).join("");
-    body = sec("TV: missing episodes", tv) + sec("Movies in more than one format", dup) + sec("Plex: not matched, or matched to the wrong title", pr);
+    body = sec("TV: missing episodes", tv) + sec("Movies in more than one format", dup) + (px.unsupported
+      ? sec(`${esc(px.server_name)}: matching checks`, `<tr><td>Matching checks are not available for ${esc(px.server_name)} yet. The library report above reads your media folders directly.</td></tr>`)
+      : sec("Plex: not matched, or matched to the wrong title", pr));
   }
   el.innerHTML = head + body;
   $("#mkrep", el).onclick = () => loadReport(true);
