@@ -233,6 +233,8 @@ an issue on [GitHub](https://github.com/Shelfrip/ShelfRip/issues/new/choose).
 - **A disc was named wrong?** [Tell us which one](https://github.com/Shelfrip/ShelfRip/issues/new?template=1-wrong-name.yml).
   These reports make the biggest difference.
 - **Questions, ideas, or your shelf to show off?** Post in [Discussions](https://github.com/Shelfrip/ShelfRip/discussions).
+- **Want to chat?** Join the [Shelfrip Discord](https://discord.gg/INVITE) for quick questions, testing and news. Bugs and
+  decisions still live on GitHub, so anything useful found there gets linked back to an issue.
 - **Want to help?** See [CONTRIBUTING.md](CONTRIBUTING.md). You don't need to write code.
 - **News and new versions:** follow [@shelfrip.com](https://bsky.app/profile/shelfrip.com) on Bluesky.
 
