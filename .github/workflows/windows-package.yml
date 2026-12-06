@@ -1,0 +1,56 @@
+name: Windows package
+on:
+  workflow_dispatch:
+  pull_request:
+  release:
+    types: [published]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify release version
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: python .github/scripts/check_release.py "$env:RELEASE_TAG"
+      - name: Require Inno Setup
+        run: python -c "import build_installer; assert build_installer.find_iscc(), 'Inno Setup is required to build the installer'"
+      - run: python build_installer.py
+      - name: Require both Windows artifacts
+        run: |
+          $version = (Get-Content version.txt).Trim()
+          if (!(Test-Path "installer/Shelfrip Setup $version.exe") -or !(Test-Path "installer/Shelfrip $version (portable).zip")) {
+            throw 'The installer and portable archive must both exist'
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shelfrip-windows
+          if-no-files-found: error
+          path: |
+            installer/Shelfrip Setup *.exe
+            installer/Shelfrip * (portable).zip
+  publish:
+    if: github.event_name == 'release'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: shelfrip-windows
+          path: installer
+      - name: Attach Windows packages to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release upload "$RELEASE_TAG" installer/*.exe installer/*.zip

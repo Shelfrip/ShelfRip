@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 
 APP_NAME = "Shelfrip"
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.2.0"  # x-release-please-version
 # Shown to the web services the app talks to (MusicBrainz asks every app for one).
 APP_URL = "https://github.com/Shelfrip/ShelfRip"
 USER_AGENT = f"Shelfrip/{APP_VERSION} ( {APP_URL} )"
