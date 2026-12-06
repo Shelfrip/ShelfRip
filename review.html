@@ -1229,7 +1229,7 @@ function showTab(t){
   $("#list").classList.toggle("hide", t !== "review");
   $("#settingsTab").classList.toggle("hide", t !== "settings");
   $("#libraryTab").classList.toggle("hide", t !== "library");
-  if (t === "library"){ renderShelf(); loadReport(false); loadSeasons(); loadProgress(false).then(() => TAB === "library" && renderShelf()); }
+  if (t === "library"){ renderShelf(); loadLibrary(false); loadReport(false); loadSeasons(); loadProgress(false).then(() => TAB === "library" && renderShelf()); }
   $("#scan").classList.toggle("hide", t !== "review");
   $("#importbtn").classList.toggle("hide", t !== "review");
   $("#sub").classList.toggle("hide", t !== "review");
@@ -1751,9 +1751,9 @@ function renderSeasons(el){
 }
 function renderShelf(){
   const tab = $("#libraryTab");
-  if (!$("#shelfBox", tab)) tab.innerHTML = `<div id="shelfBox"></div><div id="reportBox" style="margin-top:28px"></div>`;
+  if (!$("#shelfBox", tab)) tab.innerHTML = `<div id="existingLibraryBox"></div><div id="shelfBox"></div><div id="reportBox" style="margin-top:28px"></div>`;
   const el = $("#shelfBox", tab), g = PROG;
-  if (!g || g.none){ el.innerHTML = `<p class="empty">Your shelf fills up as you file discs.</p>`; return; }
+  if (!g || g.none){ el.innerHTML = `<p class="empty">No discs filed with ShelfRip yet. Existing media appears in the complete library above.</p>`; return; }
   const c = g.counts, seen = el.dataset.n ? +el.dataset.n : c.discs;
   const ranks = g.ranks.map(r => `<div class="rank ${g.level >= r.level ? (g.rank === r.name ? "cur" : "got") : ""}"><span class="n">${r.level}</span>
       <div style="display:grid"><b style="${g.level >= r.level ? "" : "color:var(--muted)"}">${esc(r.name)}</b>
@@ -1765,7 +1765,7 @@ function renderShelf(){
       ${b.earned ? "" : `<div class="bar"><i style="width:${Math.round(100 * b.have / b.need)}%"></i></div><span style="color:var(--muted);font-size:11px">${b.have} / ${b.need}</span>`}</div>`).join("");
   el.innerHTML = `
     <section class="panel" style="margin-bottom:20px;display:grid;gap:14px">
-      <div class="row" style="align-items:baseline;gap:12px"><h1 style="margin:0;font-size:26px">Your collection</h1>
+      <div class="row" style="align-items:baseline;gap:12px"><h1 style="margin:0;font-size:26px">Filed with ShelfRip</h1>
         <span style="color:var(--muted)">${c.discs} disc${c.discs === 1 ? "" : "s"}${g.total ? ` · ${Math.max(0, g.total - c.discs)} to go to your goal of ${g.total}` : ""}</span></div>
       <div class="row">${[`${c.movies} movies`, `${c.tv} TV discs`, c.music ? `${c.music} CDs` : "", `${c.episodes} episodes`, `${c.extras} extras`, `${c.hours} hours`, `best streak ${g.best_streak} day${g.best_streak === 1 ? "" : "s"}`].filter(Boolean).map(x => `<span class="chip">${x}</span>`).join("")}</div>
       <div id="collBox"></div>
@@ -1786,11 +1786,86 @@ function renderShelf(){
   renderSeasons($("#seasonBox", el));
   el.dataset.n = c.discs;
 }
+// Existing media is a filesystem inventory, separate from the rip history and XP below.
+let libraryTimer, libraryRequest = 0, libraryOffset = 0;
+function initLibraryBrowser(){
+  const el = $('#existingLibraryBox');
+  if (!el || $('#librarySearch', el)) return;
+  el.innerHTML = `<section class="panel" style="margin-bottom:28px">
+    <h2>Complete library</h2><p class="help">Movies, shows and music in your configured library folders, including media added before ShelfRip. Refresh after changing files or library settings.</p>
+    <form id="libraryFilters" class="row" style="flex-wrap:wrap;gap:12px">
+      <label>Search <input id="librarySearch" type="search" maxlength="200" placeholder="Title, artist or provider ID"></label>
+      <label>Media <select id="libraryKind"><option value="">All media</option><option value="movie">Movies</option><option value="tv">Shows</option><option value="music">Music albums</option></select></label>
+      <button type="submit">Search</button><button type="button" id="libraryRefresh">Refresh library</button></form>
+    <p id="libraryStatus" role="status"></p><div id="librarySources"></div><div id="libraryItems"></div>
+    <div id="libraryPages" class="row" style="margin-top:12px;gap:12px"></div></section>`;
+  $('#libraryFilters', el).onsubmit = e => { e.preventDefault(); libraryOffset = 0; loadLibrary(false); };
+  $('#libraryKind', el).onchange = () => { libraryOffset = 0; loadLibrary(false); };
+  $('#libraryRefresh', el).onclick = () => { libraryOffset = 0; loadLibrary(true); };
+}
+function libraryItemMarkup(i){
+  const kinds = {movie:'Movie',tv:'Show',music:'Album'};
+  const seasons = (i.seasons || []).map(s => s === 0 ? 'Specials' : `Season ${s}`).join(', ');
+  return `<details class="card library-item" data-library-id="${esc(i.id)}" style="padding:14px;overflow-wrap:anywhere">
+    <summary><b>${esc(i.title)}${i.year ? ` (${esc(i.year)})` : ''}</b> · ${kinds[i.kind] || 'Media'}${i.artist ? ` · ${esc(i.artist)}` : ''}
+      <span style="color:var(--muted)"> · ${i.files} file${i.files === 1 ? '' : 's'} · ${i.copies.length} location${i.copies.length === 1 ? '' : 's'}</span></summary>
+    ${seasons ? `<p>${esc(seasons)}</p>` : ''}
+    ${i.copies.map(c => `<p class="help">${esc(c.library)}${c.format ? ` · ${esc(c.format)}` : ''}<br>${esc(c.folder)}</p>`).join('')}
+    <div class="library-files"></div></details>`;
+}
+function libraryFilesMarkup(r){
+  return r.files.map(f => `<div style="border-top:1px solid var(--line);padding:10px 0;overflow-wrap:anywhere">
+    ${f.season !== undefined ? `<b>${f.season === 0 ? 'Specials' : `Season ${f.season}`} · Episode ${f.episode}${f.episode_end > f.episode ? `–${f.episode_end}` : ''}</b><br>` : ''}
+    ${esc(f.name)}<div class="help">${esc(f.library)}${f.format ? ` · ${esc(f.format)}` : ''} · ${(f.bytes / 1024 ** 2).toFixed(1)} MB<br>${esc(f.path)}</div></div>`).join('');
+}
+async function loadLibraryFiles(card, offset = 0){
+  const el = $('.library-files', card);
+  el.textContent = 'Loading files…';
+  try {
+    const r = await api('/api/library?id=' + encodeURIComponent(card.dataset.libraryId) + '&file_offset=' + offset);
+    el.innerHTML = libraryFilesMarkup(r) + `<div class="row" style="gap:12px"><button data-prev ${offset ? '' : 'disabled'}>Previous files</button>
+      <span>${offset + 1}–${Math.min(offset + 100, r.file_total)} of ${r.file_total}</span><button data-next ${offset + 100 < r.file_total ? '' : 'disabled'}>Next files</button></div>`;
+    $('[data-prev]', el).onclick = () => loadLibraryFiles(card, Math.max(0, offset - 100));
+    $('[data-next]', el).onclick = () => loadLibraryFiles(card, offset + 100);
+  } catch(e){ el.textContent = e.message; }
+}
+async function loadLibrary(refresh){
+  clearTimeout(libraryTimer);
+  initLibraryBrowser();
+  const request = ++libraryRequest, el = $('#existingLibraryBox');
+  if (!el) return;
+  const params = new URLSearchParams({q:$('#librarySearch', el).value, kind:$('#libraryKind', el).value, offset:libraryOffset});
+  try {
+    if (refresh) await api('/api/library', {});
+    let r = await api('/api/library?' + params);
+    if (request !== libraryRequest) return;
+    if (r.state === 'none'){ await api('/api/library', {}); return loadLibrary(false); }
+    if (libraryOffset && libraryOffset >= r.total){ libraryOffset = 0; return loadLibrary(false); }
+    $('#libraryRefresh', el).disabled = r.state === 'running';
+    $('#libraryStatus', el).textContent = `${r.counts.movie} movies · ${r.counts.tv} shows · ${r.counts.music} albums` +
+      (r.state === 'running' ? ' · Refreshing…' : r.built ? ` · Updated ${r.built}` : '') + (r.error ? ` · Refresh failed: ${r.error}` : '');
+    $('#librarySources', el).innerHTML = r.sources.length ? `<details><summary>Library folders (${r.sources.length})${r.sources.some(s => s.errors.length) ? ' · Some folders could not be fully read' : ''}</summary>${r.sources.map(s => `<p style="overflow-wrap:anywhere">${esc(s.library)} · ${esc(s.path)} · ${s.files} files${s.errors.map(e => `<br><span class="err">${esc(e)}</span>`).join('')}</p>`).join('')}</details>` : '<p class="help">Choose library folders in Settings to include existing media.</p>';
+    $('#libraryItems', el).innerHTML = r.items.map(libraryItemMarkup).join('') || '<p>No matching media found.</p>';
+    el.querySelectorAll('[data-library-id]').forEach(card => card.ontoggle = () => { if (card.open && !$('.library-files', card).textContent) loadLibraryFiles(card); });
+    $('#libraryPages', el).innerHTML = `<button data-prev ${libraryOffset ? '' : 'disabled'}>Previous titles</button><span>${r.total ? libraryOffset + 1 : 0}–${Math.min(libraryOffset + 40, r.total)} of ${r.total}</span><button data-next ${libraryOffset + 40 < r.total ? '' : 'disabled'}>Next titles</button>`;
+    const pages = $('#libraryPages', el);
+    $('[data-prev]', pages).onclick = () => { libraryOffset = Math.max(0, libraryOffset - 40); loadLibrary(false); };
+    $('[data-next]', pages).onclick = () => { libraryOffset += 40; loadLibrary(false); };
+    if (r.state === 'running' && TAB === 'library') libraryTimer = setTimeout(() => loadLibrary(false), 1500);
+  } catch(e){
+    if (request === libraryRequest){
+      $('#libraryStatus', el).textContent = 'Could not load library: ' + e.message;
+      $('#libraryRefresh', el).disabled = false;
+    }
+  }
+}
+
 async function loadReport(start){
   clearTimeout(reportTimer);
   if (!$("#reportBox")) renderShelf();
   const el = $("#reportBox");
   const r = start ? await api("/api/report", {}) : await api("/api/report");
+  if (start) loadLibrary(false);
   const head = `<div class="toolbar"><h2>Library report</h2>
       <span style="color:var(--muted)">${r.state === "done" ? `Built ${esc(r.built)} · ${r.counts.movies} movies, ${r.counts.shows} shows` : r.state === "running" ? esc(r.step || "Working…") : "Episode gaps, titles in several formats, and anything Plex hasn't matched right."}</span>
       <span style="flex:1"></span><button class="primary" id="mkrep" ${r.state === "running" ? "disabled" : ""}>${r.state === "done" ? "Rebuild" : "Build report"}</button></div>`;

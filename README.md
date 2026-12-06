@@ -70,6 +70,13 @@ server expects it.
 - **Skips what you already have.** A disc that's already in your library in the same or better
   quality isn't ripped again.
 - **Rips music CDs** too, to FLAC with cover art and lyrics, named from MusicBrainz.
+- **Browse your existing library.** The Library tab's Complete library view searches movies,
+  shows and music albums in your configured library folders, including additional libraries.
+  Expand a title to see its seasons, episodes, files and locations. Refresh library (or Rebuild
+  report) updates the inventory without moving files, awarding XP or requiring Plex. Local NFO
+  metadata supplies titles and IDs when available; music uses Artist/Album folders. Hidden
+  folders are excluded, and unavailable folders or skipped links are reported under Library
+  folders. Configure linked folders as library sources to include them.
 - **Makes it a bit of a game.** Every disc you file earns XP towards your next rank, with daily goals,
   streaks and badges, and your collection fills a shelf.
 
