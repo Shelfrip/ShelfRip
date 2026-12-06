@@ -306,6 +306,7 @@ class Ripper:
         self.cfg: dict | None = None
         self.error = ""
         self.drives: list[dict] = []
+        self.recent_ejects: dict[str, tuple[str, float]] = {}
         self.busy: set[str] = set()
         self.finished: dict[str, str] = {}
         self.wake = threading.Event()
@@ -321,11 +322,42 @@ class Ripper:
         self._told_folder = ""
         self._locks_checked = False
         self.beat = time.time()
+        rip_all.ON_EJECT.append(self.after_eject)
         rip_all.ON_DONE.append(self.after_rip)
         rip_all.ON_LOW_SPACE.append(lambda why: notify("Rip folder is full", why))
         rip_all.ON_CHOOSE.append(lambda dev, label: notify(f"{dev}: choose the titles", f"{label} is read. Tick the titles to rip on its drive card, then press Rip."))
         rip_all.ON_ERROR.append(lambda dev, label, err: trouble.record("Rip failed", label, err, f"drive {dev}", with_trace=True))
         threading.Thread(target=self.loop, daemon=True).start()
+
+    def after_eject(self, device: str) -> None:
+        """Discard the old media snapshot as soon as eject succeeds, then verify it."""
+        drive = next((d for d in self.drives if d["device"] == device), None)
+        if drive:
+            self.recent_ejects[device] = (drive.get("disc_label", ""), time.monotonic())
+        self.drives = self.after_eject_scan(self.drives)
+        self.finished.pop(device, None)
+        self.held.pop(device, None)
+        self.match.pop(device, None)
+        rip_all.STATUS.pop(device, None)
+        self.wake.set()
+
+    def after_eject_scan(self, drives: list[dict]) -> list[dict]:
+        """Ignore a brief stale OS snapshot; a new label or timeout restores discovery."""
+        result = []
+        present = {d["device"] for d in drives}
+        for device in list(self.recent_ejects):
+            if device not in present:
+                self.recent_ejects.pop(device, None)
+        for d in drives:
+            recent = self.recent_ejects.get(d["device"])
+            if recent:
+                label, at = recent
+                if time.monotonic() - at < 5 and d.get("disc_label") in (label, ""):
+                    d = {**d, "loaded": False, "disc_label": "", "audio": False}
+                else:
+                    self.recent_ejects.pop(d["device"], None)
+            result.append(d)
+        return result
 
     def load(self) -> None:
         """Re-read settings each loop, so changes in Settings apply without a restart. A setup problem
@@ -377,7 +409,7 @@ class Ripper:
                     for d in drives:
                         d["locked_elsewhere"] = (d["device"] not in self.busy and d["loaded"]
                                                  and rip_all.drive_locked(self.cfg, d["device"]))
-                    self.drives = drives
+                    self.drives = self.after_eject_scan(drives)
                     try:
                         for t in review.auto_file_tick(log=rip_all.log):
                             notify("Filed automatically", f"{t} matched with confidence and is being filed into your library.")
@@ -424,7 +456,7 @@ class Ripper:
                     self.error = f"Couldn't check the drives: {exc}"
                     trouble.record("Couldn't check the drives", "", str(exc), with_trace=True)
             poll = int((self.cfg or {}).get("watch_poll_seconds") or 15)
-            self.wake.wait(max(5, poll))
+            self.wake.wait(1 if self.recent_ejects else max(5, poll))
             self.wake.clear()
 
     def check_first(self, d: dict) -> bool:

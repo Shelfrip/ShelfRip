@@ -582,6 +582,9 @@ def safe_folder_name(label: str) -> str:
     return label or "UNKNOWN_DISC"
 
 
+ON_EJECT: list = []  # observers notified only after a successful eject command
+
+
 def eject(device: str) -> None:
     """Open the tray of a drive given as a Windows drive letter like "E:".
 
@@ -591,6 +594,8 @@ def eject(device: str) -> None:
     if sys.platform.startswith("linux"):
         import linux_support
         linux_support.eject(device)
+        for cb in ON_EJECT:
+            cb(device)
         return
     m = re.fullmatch(r"\s*([A-Za-z]):?\\?\s*", str(device or ""))
     if not m:
@@ -599,10 +604,12 @@ def eject(device: str) -> None:
     ps = (f"(New-Object -ComObject Shell.Application).Namespace(17)"
           f".ParseName('{m.group(1).upper()}:').InvokeVerb('Eject')")
     try:
-        subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, timeout=60,
+        subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, timeout=60, check=True,
                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except subprocess.TimeoutExpired:
-        log(f"{m.group(1).upper()}: the drive didn't answer the eject within a minute")
+        raise OSError(f"{m.group(1).upper()}: the drive didn't answer the eject within a minute") from None
+    for cb in ON_EJECT:
+        cb(device)
 
 
 def append_history(cfg: dict, row: dict) -> None:
