@@ -108,10 +108,12 @@ nav.tabs button.cur{background:var(--ink);color:var(--bg);font-weight:600}
 .switch .tog::after{content:"";position:absolute;left:3px;top:3px;width:18px;height:18px;border-radius:50%;background:var(--bg);transition:left .2s}
 .switch input:checked+.tog{background:var(--ok)} .switch input:checked+.tog::after{left:19px}
 .switch input:focus-visible+.tog{outline:2px solid var(--accent);outline-offset:2px}
-.drives{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:16px;margin-bottom:26px}
+.drives{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr));gap:16px;margin-bottom:26px}
 .drive{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px;display:grid;gap:12px;align-content:start}
 .drive.busy{border-color:#3A4A6B} .drive.ready{border-color:var(--xp)} .drive.idle{border-style:dashed}
-.drive .top{display:flex;gap:16px;align-items:center}
+.drive .top{display:flex;gap:12px;align-items:flex-start;min-width:0}
+.drive .poster{width:60px;height:88px}
+.drive .st{overflow-wrap:anywhere}
 .drive .dev{color:var(--muted);font-size:12px;font-weight:600;letter-spacing:.06em}
 .drive .lab{font-family:var(--head);font-weight:600;font-size:18px;overflow-wrap:anywhere;line-height:1.2}
 .drive .st{color:var(--muted);font-size:13px}
@@ -119,7 +121,11 @@ nav.tabs button.cur{background:var(--ink);color:var(--bg);font-weight:600}
 .drive details.titles summary{cursor:pointer;color:var(--muted);font-size:13px}
 .drive .tscroll{max-height:260px;overflow:auto;margin-top:8px}
 .drive .tscroll table{width:100%;border-collapse:collapse;font-size:12px}
-.drive .tscroll th,.drive .tscroll td{text-align:left;padding:3px 6px;border-bottom:1px solid var(--line);white-space:nowrap}
+.drive .tscroll th,.drive .tscroll td{text-align:left;padding:6px;border-bottom:1px solid var(--line)}
+.drive .tscroll td{overflow-wrap:anywhere}
+.drive .title-tracks{display:grid;gap:5px;padding:8px 0;white-space:normal}
+.drive .title-tracks p{margin:0}
+.drive .tscroll td[colspan]{padding-top:0}
 .drive .tscroll tr.muted td{color:var(--muted)}
 .drive .st.live{color:var(--accent);font-weight:600} .drive .st.ready{color:var(--xp);font-weight:600}
 .drive .bar{flex:none}
@@ -225,7 +231,7 @@ tr.splitrow td{background:var(--card2);border-bottom:1px solid var(--line)}
 .split .sl{font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--muted);font-size:12px}
 .split .snm{width:100%}
 .play{border-radius:50%;width:34px;height:34px;padding:0;display:flex;align-items:center;justify-content:center}
-@media (max-width:700px){ td.src{display:none} th.src{display:none} .lvl{min-width:0} .lvl .t{display:none} .poster.big{width:110px;height:162px} }
+@media (max-width:700px){ .lvl{min-width:0} .lvl .t{display:none} .poster.big{width:110px;height:162px} }
 #upd{font-size:13px;font-weight:600}
 @media (max-width:1440px){header .sub{display:none}header{gap:10px}#donate .dt{display:none}}
 #donate{font-size:13px;font-weight:600;color:#E0607E;text-decoration:none;padding:6px 10px;border-radius:10px}
@@ -325,6 +331,24 @@ dialog.disc .fb .chk{display:flex;gap:8px;align-items:center;color:var(--ink)}
 .tidy .ti:first-of-type{border-top:0}
 .stuck{margin-top:4px}
 @media (max-width:640px){.coll{grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:0 16px}.item{--h:160px}.item::after{left:-8px;right:-8px}}
+
+/* Keep filenames intact and let each review item use the available width. */
+.review-table td.src{min-width:115px;max-width:none;overflow-wrap:normal;word-break:normal}
+.review-table td.name{width:100%;min-width:220px}
+.destination summary{cursor:pointer;overflow-wrap:anywhere}
+.full-path{display:block;padding:6px 0;user-select:all}
+.aud summary{cursor:pointer;padding:5px 0}
+.aud .trk{margin:3px 4px 3px 0}
+@media (max-width:1100px){
+  .review-table table,.review-table tbody{display:block}
+  .review-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .review-table tbody>tr{display:flex;flex-wrap:wrap;align-items:center;padding:12px;gap:8px;border-bottom:1px solid var(--line)}
+  .review-table tbody>tr>td{border:0;padding:0;min-width:0}
+  .review-table td.name{order:2;flex:1 0 100%;width:100%}
+  .review-table td.src{display:block;margin-left:auto;max-width:100%;overflow-wrap:anywhere}
+  .review-table td.src::before{content:"Ripped: ";color:var(--muted)}
+  .review-table td[colspan]{flex:1 0 100%;overflow:auto}
+}
 </style>
 </head>
 <body>
@@ -684,9 +708,9 @@ function sharedLine(it){
 // audio tracks: all are kept; click one to mark it as a commentary and give it a name
 function audioLine(it, j){
   if (!it.audio || !it.audio.length || it.action === "skip") return "";
-  return `<div class="aud">Audio:` + it.audio.map((a, k) =>
+  return `<details class="aud"><summary>${it.audio.length} audio track${it.audio.length === 1 ? "" : "s"}</summary><div>` + it.audio.map((a, k) =>
     `<button class="trk ${a.commentary ? "com" : ""}" data-j="${j}" data-k="${k}" title="Click to mark or unmark as a commentary">${esc(a.desc)}${a.commentary ? " · commentary" + (a.guessed ? "?" : "") : ""}</button>` +
-    (a.commentary ? `<input class="trkname" data-j="${j}" data-k="${k}" value="${esc(a.name)}" placeholder="Commentary name">` : "")).join("") + `</div>`;
+    (a.commentary ? `<input class="trkname" data-j="${j}" data-k="${k}" value="${esc(a.name)}" placeholder="Commentary name">` : "")).join("") + `</div></details>`;
 }
 const filesOf = it => it.action !== "move" ? 0 : (it.needs_split && it.split ? it.split.starts.length - (it.split.skip||[]).length : 1);
 
@@ -743,6 +767,10 @@ function render(){
   discs.forEach((p, i) => wire(p, i));
 }
 
+function destinationLine(path){
+  const leaf = String(path).split(/[\\/]/).pop();
+  return `<details class="destination"><summary>${esc(leaf)}</summary><span class="full-path">${esc(path)}</span></details>`;
+}
 function card(p, i){
   const job = p.job;
   if (job && job.state === "done" && job.current !== "Discarded") return `<section class="celebrate" id="c${i}">
@@ -767,7 +795,7 @@ function card(p, i){
       <td><div class="seg" role="group" aria-label="Keep or skip"><button class="actb keep ${it.action==="move"?"on":""}" data-j="${j}" data-v="move" aria-pressed="${it.action==="move"}">Keep</button><button class="actb skip ${it.action==="skip"?"on":""}" data-j="${j}" data-v="skip" aria-pressed="${it.action==="skip"}">Skip</button></div></td>
       <td>${cat}</td>
       <td class="name"><input class="nm" data-j="${j}" value="${esc(it.name)}" ${byEpisode(p, it) ? 'style="display:none"' : ""}>
-        <div class="dest">${it.action==="skip" ? "not filed" : (it.needs_split && it.split) ? `cut into ${it.split.starts.length} episodes (below)` : esc(destOf(p, it))}</div>
+        <div class="dest">${it.action==="skip" ? "not filed" : (it.needs_split && it.split) ? `cut into ${it.split.starts.length} episodes (below)` : destinationLine(destOf(p, it))}</div>
         ${attachLine(p, it, j)}
         ${it.note ? `<div class="note">${esc(it.note)}</div>` : ""}
         ${dialogueLine(p, it, j)}
@@ -812,7 +840,7 @@ function card(p, i){
           <button class="renum" title="Number the episodes in order from the first episode, with TMDB's titles">Renumber</button>` : ""}
       </div>
     </div>
-    <div class="tablewrap"><table>
+    <div class="tablewrap review-table"><table>
       <thead><tr><th></th><th>Length</th><th></th><th>Type</th><th>Name in ${SERVER_NAME}</th><th class="src">Ripped file</th></tr></thead>
       <tbody>${rows}</tbody></table></div>
     <div class="foot">
@@ -1366,6 +1394,7 @@ function damagedBox(st){
     : `Discs that didn't rip completely (${st.damaged.length}): see what MakeMKV said, then click Rip again`}</summary>${dmg}</details>` : "";
 }
 const OPENT = new Set();  // drive cards whose title list is open (kept open across refreshes)
+const OPEN_TRACKS = new Set();
 const TSCROLL = {};  // how far each drive's title list is scrolled, sideways and down (kept across refreshes)
 let DRIVES_HELD = null, DRIVES_DRAG = false;  // a refresh that came while you were dragging a scroll bar
 const PICK = {};  // drives waiting for you to choose titles: {device: {label, ids: Set}} (kept across refreshes)
@@ -1385,14 +1414,17 @@ function titleList(d){
   const pick = choosing(d) ? picksOf(d) : null;
   const kept = pick ? ts.filter(t => pick.has(t.id)) : ts.filter(t => !t.skip);
   const box = t => pick ? `<td><input type="checkbox" data-pdev="${esc(d.device)}" data-pid="${t.id}" ${pick.has(t.id) ? "checked" : ""} aria-label="Rip title ${t.id}"></td>` : "";
-  const row = t => `<tr class="${pick ? "" : t.skip ? "muted" : ""}">${box(t)}<td>${t.id}</td><td>${esc(t.length)}</td><td>${t.size ? gb(t.size) : ""}</td>
-      <td>${t.chapters || ""}</td><td>${esc(t.video || "")}</td>
-      <td title="${esc((t.audio||[]).join("\n"))}">${(t.audio||[]).length ? esc((t.audio||[]).slice(0, 2).join(", ")) + ((t.audio||[]).length > 2 ? ` +${t.audio.length - 2}` : "") : ""}</td>
-      <td title="${esc((t.subtitles||[]).join(", "))}">${(t.subtitles||[]).length || ""}</td>
-      <td>${t.skip ? `${pick ? "Shelfrip would leave it out" : "left out"}: ${esc(t.skip)}` : esc(t.source || "")}</td></tr>`;
+  const trackKey = t => JSON.stringify([d.device, d.label, t.id]);
+  const row = t => `<tr class="${pick ? "" : t.skip ? "muted" : ""}">${box(t)}<td>${t.id}</td><td>${esc(t.length)}</td><td>${t.size ? gb(t.size) : ""}</td></tr>
+    <tr class="${!pick && t.skip ? "muted" : ""}"><td colspan="${pick ? 4 : 3}"><details data-track-key="${esc(trackKey(t))}" ${OPEN_TRACKS.has(trackKey(t)) ? "open" : ""}><summary>Title ${t.id}: tracks and details</summary><div class="title-tracks">
+      <p>${t.chapters || 0} chapters · ${esc(t.video || "Video details unavailable")}</p>
+      <p>Audio: ${esc((t.audio || []).join(", ") || "none reported")}</p>
+      <p>Subtitles: ${esc((t.subtitles || []).join(", ") || "none reported")}</p>
+      <p>${t.skip ? `${pick ? "Shelfrip would leave it out" : "left out"}: ${esc(t.skip)}` : esc(t.source || "")}</p>
+    </div></details></td></tr>`;
   const order = pick ? ts : kept.concat(ts.filter(t => t.skip));
   return `<details class="titles" data-tdev="${esc(d.device)}" ${pick || OPENT.has(d.device) ? "open" : ""}><summary>What's on this disc: ${ts.length} title${ts.length === 1 ? "" : "s"}, ${pick ? "ticked" : "ripping"} ${kept.length} (${gb(kept.reduce((a, t) => a + (t.size || 0), 0))})</summary>
-    <div class="tscroll"><table><thead><tr>${pick ? `<th><input type="checkbox" data-pall="${esc(d.device)}" ${pick.size === ts.length ? "checked" : ""} title="Tick or untick every title" aria-label="Tick or untick every title"></th>` : ""}<th>#</th><th>Length</th><th>Size</th><th>Ch.</th><th>Video</th><th>Audio</th><th>Subs</th><th></th></tr></thead>
+    <div class="tscroll"><table><thead><tr>${pick ? `<th><input type="checkbox" data-pall="${esc(d.device)}" ${pick.size === ts.length ? "checked" : ""} title="Tick or untick every title" aria-label="Tick or untick every title"></th>` : ""}<th>Title</th><th>Length</th><th>Size</th></tr></thead>
     <tbody>${order.map(row).join("")}</tbody></table></div></details>`;
 }
 function driveCard(d){
@@ -1522,6 +1554,9 @@ function renderDrives(j){
     const r = await api("/api/rip", {action:"choose", device:dev, ids});
     if (r.error) alert(r.error); else delete PICK[dev];
     renderDrives(r.drives ? r : j);
+  });
+  el.querySelectorAll("details[data-track-key]").forEach(x => {
+    x.ontoggle = () => x.open ? OPEN_TRACKS.add(x.dataset.trackKey) : OPEN_TRACKS.delete(x.dataset.trackKey);
   });
   el.querySelectorAll("details[data-tdev]").forEach(x => {
     x.ontoggle = () => x.open ? OPENT.add(x.dataset.tdev) : OPENT.delete(x.dataset.tdev);
