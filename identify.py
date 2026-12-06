@@ -524,6 +524,23 @@ def retarget_library(plan: dict, cfg: dict, root: str) -> str:
     return ""
 
 
+def nfo_tmdb_id(path: Path) -> str:
+    """Use an existing NFO's confirmed ID when the folder has no provider tag."""
+    import xml.etree.ElementTree as ET
+    try:
+        if path.stat().st_size > 1024 * 1024:
+            return ""
+        data = path.read_bytes()
+        if b"<!DOCTYPE" in data.upper() or b"<!ENTITY" in data.upper():
+            return ""
+        root = ET.fromstring(data)
+        values = [x.text for x in root.findall("uniqueid") if x.get("type", "").lower() == "tmdb"]
+        values += [root.findtext("tmdbid")]
+        return next((v.strip() for v in values if v and v.strip().isdigit()), "")
+    except (OSError, ET.ParseError):
+        return ""
+
+
 def index_library(root: Path, cfg: dict) -> dict:
     """The movies and shows already in the library (title, year, TMDB id, folder), used to
     spot copies you already have and to number episodes after the ones already there."""

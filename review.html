@@ -1800,9 +1800,9 @@ async function loadReport(start){
     const sec = (title, rows) => `<section class="card"><div class="card-head"><span class="title">${title}</span></div><div class="tablewrap"><table>${rows || `<tr><td style="color:var(--muted)">Nothing found.</td></tr>`}</table></div></section>`;
     const rng = a => { const out = []; let i = 0; while (i < a.length){ let j = i; while (j+1 < a.length && a[j+1] === a[j]+1) j++; out.push(i === j ? `e${pad(a[i])}` : `e${pad(a[i])}–e${pad(a[j])}`); i = j+1; } return out.join(", "); };
     const tv = r.tv.map(sh => sh.seasons.map(se => `<tr><td>${esc(sh.title)}${sh.year ? ` (${esc(sh.year)})` : ""}</td><td>${se.season === 0 ? "Specials" : "Season " + se.season}</td>
-        <td>${se.missing === null ? `<span class="err">whole season missing</span> (${se.total} episodes on TMDB)` : se.missing && se.missing.length ? `<span class="err">missing ${esc(rng(se.missing))}</span>` : ""}
+        <td>${se.missing === null ? `<span class="err">whole season missing</span> (${se.total} aired episodes on TMDB)` : se.missing && se.missing.length ? `<span class="err">missing ${esc(rng(se.missing))}</span>` : ""}
         ${se.multi.length ? `<div style="color:var(--muted)">in more than one format: ${esc(rng(se.multi))}</div>` : ""}</td>
-        <td style="color:var(--muted)">${se.have}${se.total ? " of " + se.total : ""} · ${esc(sh.formats.join(", "))}</td></tr>`).join("")).join("");
+        <td style="color:var(--muted)">${se.have}${se.total ? " of " + se.total : ""} · ${esc(sh.formats.join(", "))}</td></tr>`).join("") + (sh.notes || []).map(note => `<tr><td>${esc(sh.title)}${sh.year ? ` (${esc(sh.year)})` : ""}</td><td colspan="3" class="warn">${esc(note)}</td></tr>`).join("")).join("");
     const dup = r.dup_movies.map(m => `<tr><td>${esc(m.title)}${m.year ? ` (${esc(m.year)})` : ""}</td><td style="color:var(--muted)">${esc(m.formats.join(", "))}</td></tr>`).join("");
     const px = r.plex || {};
     const pr = px.off ? `<tr><td style="color:var(--muted)">Add your Plex address and token in Settings to include this.</td></tr>` : px.error ? `<tr><td class="err">${esc(px.error)}</td></tr>` :
