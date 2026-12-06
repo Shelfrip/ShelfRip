@@ -1443,7 +1443,8 @@ class Handler(review.Handler):
                 cfg = {**rip_all.DEFAULT_CONFIG, **JOB_DEFAULTS, **_read_config()}
                 if not cfg.get("output_root"):
                     return self.send(200, {"none": True})
-                return self.send(200, progress.compute(Path(cfg["output_root"]), int(cfg.get("job_total_discs") or 0)))
+                return self.send(200, {**progress.compute(Path(cfg["output_root"]), int(cfg.get("job_total_discs") or 0)),
+                                       "sharing": bool(cfg.get("share_discs", True))})
         except Exception as exc:
             return self.send(500, {"error": str(exc)})
         return super().do_GET()

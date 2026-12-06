@@ -1749,6 +1749,11 @@ function renderSeasons(el){
       ${x.done ? `<span class="chip xp" title="Every episode">✓ Complete</span>` : ""}</div>`).join("")}</div></section>`;
   hydrate(el);
 }
+function sharingMessage(counts, enabled){
+  if (!enabled) return "Sharing is off. Turn it on in Settings to contribute future discs.";
+  if (!counts.shared) return "Sharing is on. When you file a disc, its identification can help other collectors.";
+  return `Anyone who rips the same disc now gets it named for them.${counts.pioneer ? ` ${counts.pioneer} of yours were the first ever added.` : ""}`;
+}
 function renderShelf(){
   const tab = $("#libraryTab");
   if (!$("#shelfBox", tab)) tab.innerHTML = `<div id="shelfBox"></div><div id="reportBox" style="margin-top:28px"></div>`;
@@ -1780,7 +1785,7 @@ function renderShelf(){
     <section class="panel" style="display:flex;gap:20px;align-items:center;flex-wrap:wrap">
       <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><circle cx="17" cy="9" r="2.5"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M15 15c3 0 6 2 6 5"/></svg>
       <div style="flex:1 1 360px;display:grid;gap:4px"><h2 style="margin:0;font-size:18px">${c.shared ? `You've shared ${c.shared} disc${c.shared === 1 ? "" : "s"} with other collectors` : "Help other collectors"}</h2>
-        <span style="color:var(--muted)">${c.shared ? `Anyone who rips the same disc now gets it named for them.${c.pioneer ? ` ${c.pioneer} of yours were the first ever added.` : ""}` : "Turn on sharing in Settings, and every disc you file makes the next person's rip of it more reliable."}</span></div>
+        <span style="color:var(--muted)">${esc(sharingMessage(c, g.sharing ?? SHARING))}</span></div>
     </section>`;
   renderColl($("#collBox", el), g, seen);
   renderSeasons($("#seasonBox", el));
@@ -2310,7 +2315,7 @@ async function saveOne(i){
     if (["output_root","plex_library_root","media_server","format_folders","movies_folder","tv_folder","multiple_libraries"].includes(k)) load(false);
     if (k === "job_total_discs") loadProgress(false);
     if (k === "sounds"){ SOUND = v; if (v) chime("file"); }
-    if (k === "share_discs") SHARING = v;
+    if (k === "share_discs") { SHARING = v; if (PROG) PROG.sharing = v; }
   } catch(e){ if (mark){ mark.textContent = e.message; mark.className = "saved on err"; } }
 }
 async function loadSettings(){
