@@ -60,6 +60,7 @@ SETTINGS = [  # (key, label, kind)
     ("libraries", "Other libraries", "libraries"),
     ("music_library_root", "Music folder (empty = the music folder in the media library, else Music)", "text"),
     ("media_server", "Media server (decides how files are named)", "select"),
+    ("provider_ids_in_names", "Include provider IDs in new folder and file names", "bool"),
     ("extras_style", "How special features are filed", "select"),
     ("episode_style", "How episode numbers are written in file names", "select"),
     ("handbrake_enabled", "Re-encode with HandBrake while filing (off = filed exactly as ripped)", "bool"),
