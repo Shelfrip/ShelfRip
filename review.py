@@ -214,6 +214,9 @@ def plan_disc(folder: Path, override: dict | None = None, root: str | None = Non
                                 identify.library_cfg(CFG, root), override=override)
     if plan and root:
         plan["library_root"] = root
+    if plan:
+        import providers
+        providers.annotate(plan, CFG)
     return plan
 
 
@@ -225,6 +228,8 @@ PLAN_LOCK = threading.Lock()
 def save_plan(folder: Path, plan: dict) -> None:
     """Write plan.json safely: to a temporary file first, then swapped in, so a crash or a full
     disk mid-save can never leave a half-written plan (and lose your names)."""
+    import metadata_plan
+    metadata_plan.validate_plan(plan)
     data = json.dumps({k: v for k, v in plan.items() if k not in ("job", "folder", "auto", "season_files", "subcheck")}, indent=2)
     tmp = folder / "plan.json.tmp"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -470,6 +475,8 @@ def list_plans() -> list[dict]:
         if plan.get("status") == "filed":
             continue
         plan["folder"] = p.parent.name
+        import providers
+        providers.annotate(plan, CFG)
         job = JOBS.get(p.parent.name)
         if job:
             plan["job"] = job_view(job)
@@ -516,7 +523,7 @@ def confidence(plan: dict) -> list[str]:
         if not plan.get("release"):
             why.append("not found on MusicBrainz")
         return list(dict.fromkeys(why))
-    if not plan.get("tmdb_id"):
+    if not plan.get("tmdb_id") and plan.get("metadata_provider") not in ("anidb", "tvdb"):
         why.append("no TMDB match")
     sc = plan.get("subcheck")
     if sc and sc.get("state") in ("queued", "running"):
@@ -673,6 +680,8 @@ def refile_movie(name: str, tmdb_id: str, log=print) -> dict:
     if rec.parent != FILED_DIR.resolve() or not (rec / "plan.json").exists():
         return {"error": "Couldn't find that disc's record."}
     plan = json.loads((rec / "plan.json").read_text(encoding="utf-8"))
+    if plan.get("metadata_provider") in ("anidb", "tvdb"):
+        return {"error": "Provider-matched media cannot be refiled with TMDB numbering. Existing files are unchanged."}
     if plan.get("kind") != "movie":
         return {"error": "Only movies can be re-matched after filing, for now."}
     if not TMDB:
@@ -756,6 +765,8 @@ def refile_tv(name: str, tmdb_id: str, season, shift=0, log=print) -> dict:
     if rec.parent != FILED_DIR.resolve() or not (rec / "plan.json").exists():
         return {"error": "Couldn't find that disc's record."}
     plan = json.loads((rec / "plan.json").read_text(encoding="utf-8"))
+    if plan.get("metadata_provider") in ("anidb", "tvdb"):
+        return {"error": "Provider-matched media cannot be refiled with TMDB numbering. Existing files are unchanged."}
     if plan.get("kind") != "tv":
         return {"error": "That disc isn't a TV disc."}
     if not TMDB:
@@ -989,6 +1000,11 @@ def item_done(it: dict) -> bool:
 def check_plan(folder: Path, plan: dict) -> list[str]:
     """What would stop this plan being filed: missing files, two items with one destination,
     files already in the library, a bad split, the library not reachable. [] when it's fine."""
+    import metadata_plan
+    try:
+        metadata_plan.validate_plan(plan)
+    except (ValueError, TypeError) as exc:
+        return [str(exc)]
     if plan.get("kind") == "music":
         import music
         return music.check_plan(folder, plan, CFG)
@@ -1076,6 +1092,8 @@ def check_plan(folder: Path, plan: dict) -> list[str]:
 
 def prepare_contribution(folder: Path, plan: dict) -> str:
     """Write an upload-ready package for TheDiscDB (and a TMDB fix list). Nothing is sent anywhere."""
+    if plan.get("metadata_provider") in ("anidb", "tvdb"):
+        return "Provider identity kept in the local plan; TMDB-based contributions are not generated for this match."
     notes = []
     fixes = [f"{plan.get('title')} ({plan.get('year')}) tmdb-{plan.get('tmdb_id')}  {it.get('name')}: {it['note']}"
              for it in plan["items"] if it.get("role") == "episode" and it.get("note") and
@@ -1561,6 +1579,31 @@ class Handler(BaseHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path)
         q = dict(urllib.parse.parse_qsl(u.query))
         try:
+            if u.path == "/api/providers/search":
+                import providers
+                return self.send(200, providers.search(CFG, TMDB, q.get("q", ""), q.get("profile", "tv"), q.get("provider", "auto")))
+            if u.path == "/api/providers/preferences":
+                import providers
+                plan = None
+                if q.get("folder"):
+                    plan = json.loads((folder_path(q["folder"]) / "plan.json").read_text(encoding="utf-8"))
+                return self.send(200, providers.view(plan))
+            if u.path in ("/api/tvdb/search", "/api/tvdb/orders", "/api/tvdb/series"):
+                import tvdb
+                client = tvdb.Client(CFG)
+                if u.path.endswith("search"):
+                    data = {"results": client.search(q.get("q", ""))}
+                elif u.path.endswith("orders"):
+                    data = {"orders": client.orders(q.get("id", ""))}
+                else:
+                    data = {"series": client.series(q.get("id", ""), q.get("order"), q.get("season", 1))}
+                return self.send(200, data)
+            if u.path in ("/api/anidb/search", "/api/anidb/anime"):
+                import anidb
+                client = anidb.Client(CFG)
+                data = ({"results":client.search(q.get("q", ""))} if u.path.endswith("search")
+                        else {"anime":client.anime(q.get("id", ""))})
+                return self.send(200, data)
             if u.path == "/":
                 page = HERE / "review.html"
                 if not page.exists():  # inside Shelfrip.exe
@@ -1605,7 +1648,51 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(200, refile_tv(str(b.get("folder") or ""), str(b.get("tmdb_id") or ""),
                                                     b.get("season"), b.get("shift") or 0))
                 return self.send(200, refile_movie(str(b.get("folder") or ""), str(b.get("tmdb_id") or "")))
+            if u.path == "/api/providers/forget":
+                import providers
+                providers.forget(b["key"])
+                return self.send(200, {"ok": True})
             folder = folder_path(b["folder"])
+            if u.path in ("/api/providers/remember", "/api/providers/link"):
+                import providers
+                plan = json.loads((folder / "plan.json").read_text(encoding="utf-8"))
+                if JOBS.get(folder.name, {}).get("state") == "running" or plan.get("filing") or plan.get("status") == "filed":
+                    return self.send(400, {"error": "Change saved provider choices before filing."})
+                try:
+                    if u.path.endswith("/link"):
+                        preference = providers.link(plan, b.get("source_key"), b.get("revision"))
+                    else:
+                        preference = providers.remember(plan, b.get("profile", "tv"), b.get("revision"))
+                except ValueError as exc:
+                    return self.send(400, {"error": str(exc)})
+                return self.send(200, {"preference": preference})
+            if u.path in ("/api/anidb/preview", "/api/anidb/apply", "/api/tvdb/preview", "/api/tvdb/apply"):
+                import anidb
+                if JOBS.get(folder.name, {}).get("state") == "running":
+                    raise ValueError("Stop filing before changing the metadata provider.")
+                saved = json.loads((folder / "plan.json").read_text(encoding="utf-8"))
+                base = b.get("plan") or saved
+                if saved.get("filing") or saved.get("status") == "filed":
+                    raise ValueError("Existing filed media is left unchanged.")
+                if ({i["source"] for i in base["items"]} != {i["source"] for i in saved["items"]}
+                        or any(Path(i["source"]).name != i["source"] for i in base["items"])):
+                    raise ValueError("The ripped files changed. Reload Review before selecting a provider.")
+                signature = None
+                if u.path.startswith("/api/tvdb/"):
+                    import tvdb
+                    import hashlib
+                    entry = tvdb.Client(CFG).series(b.get("id", ""), b.get("order"), b.get("season", 1))
+                    signature = hashlib.sha256(json.dumps(entry, sort_keys=True).encode()).hexdigest()
+                    if u.path.endswith("apply") and b.get("signature") != signature:
+                        return self.send(409, {"error": "TheTVDB metadata changed or was not previewed. Preview the mapping again before applying."})
+                else:
+                    entry = anidb.Client(CFG).anime(b.get("id", ""))
+                plan = anidb.preview(base, entry, b.get("assignments"),
+                                     identify.library_cfg(CFG, base.get("library_root")), b.get("kind", "tv"))
+                if u.path.endswith("apply"):
+                    save_plan(folder, plan)
+                plan["folder"] = folder.name
+                return self.send(200, {"plan":plan, **({"signature": signature} if signature else {})})
             if u.path == "/api/play":
                 src = folder / Path(b["source"]).name
                 if b["source"].startswith("rip/"):  # a music CD's track
@@ -1641,6 +1728,8 @@ class Handler(BaseHTTPRequestHandler):
                                      "note": "Rip deleted" + (f"; disc {note[8:]} ejected" if note else "")}
                 return self.send(200, {"ok": True})
             if u.path == "/api/rematch":
+                if b.get("preview") and not TMDB:
+                    return self.send(400, {"error": "Enable and configure TMDB in Settings before previewing this match."})
                 try:  # keep what the shared database said, so filing can report it was wrong
                     old = json.loads((folder / "plan.json").read_text(encoding="utf-8"))
                 except (OSError, ValueError):
@@ -1653,6 +1742,27 @@ class Handler(BaseHTTPRequestHandler):
                     plan["community_answer"] = was
                 if proposed:  # Shelfrip's first suggestion, so filing can say you picked another
                     plan["proposed"] = proposed
+                if b.get("preview"):
+                    import copy
+                    previous = b.get("plan") or old or {}
+                    if previous.get("metadata_profile") in ("tv", "anime", "movie"):
+                        plan["metadata_profile"] = previous["metadata_profile"]
+                    originals = {it["source"]: it for it in previous.get("items", [])}
+                    if set(originals) != {it["source"] for it in plan["items"]}:
+                        raise ValueError("The ripped files changed. Reload Review before changing providers.")
+                    for item in plan["items"]:
+                        prior = originals[item["source"]]
+                        if "audio" in prior:
+                            item["audio"] = copy.deepcopy(prior["audio"])
+                        if item.get("role") == prior.get("role") == "extra":
+                            item["name"] = prior.get("name") or item["name"]
+                            item["category"] = prior.get("category") or item.get("category")
+                        if item.get("needs_split") and prior.get("needs_split"):
+                            names = (item.get("split") or {}).get("names", [])
+                            if names and len(names) == len((prior.get("split") or {}).get("starts", [])):
+                                item["split"] = {**copy.deepcopy(prior["split"]), "names": names}
+                    plan.update(hold=True, edited=True, folder=folder.name)
+                    return self.send(200, {"plan": plan})
                 save_plan(folder, plan)
                 plan["folder"] = folder.name
                 return self.send(200, {"plan": plan})

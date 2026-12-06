@@ -50,7 +50,7 @@ JOB_DEFAULTS = {"auto_file": True, "auto_file_minutes": 15, "audio_language": "e
                 "skip_clutter": True, "skip_duplicate_features": False, "choose_titles": False,
                 "offer_error_reports": True, "subtitle_check": False, "reference_subtitles": False,
                 "reference_subtitles_per_disc": 10}
-SECRETS = ("tmdb_api_key", "omdb_api_key", "plex_token", "opensubtitles_password", "opensubtitles_api_key")
+SECRETS = ("tmdb_api_key", "omdb_api_key", "plex_token", "opensubtitles_password", "opensubtitles_api_key", "tvdb_api_key", "tvdb_pin_secret")
 SETTINGS = [  # (key, label, kind)
     ("output_root", "Rip folder (where discs are ripped to before review)", "text"),
     ("plex_library_root", "Media library folder (holds your Movies and TV Shows folders)", "text"),
@@ -72,6 +72,16 @@ SETTINGS = [  # (key, label, kind)
     ("use_dvdcompare", "Also look up extras names on DVDCompare (reads its web pages)", "bool"),
     ("use_community", "Look discs up in the shared Shelfrip disc database", "bool"),
     ("shared_tmdb", "With no TMDB key of my own, use Shelfrip's shared key (asks TMDB through the Shelfrip server)", "bool"),
+    ("anidb_enabled", "Enable AniDB identification in Review", "bool"),
+    ("anidb_client", "Registered AniDB client name", "text"),
+    ("anidb_client_version", "Registered AniDB client version", "number"),
+    ("tvdb_enabled", "Enable TheTVDB identification in Review", "bool"),
+    ("tvdb_api_key", "TheTVDB API key", "secret"),
+    ("tvdb_pin_secret", "TheTVDB subscriber PIN (when required)", "secret"),
+    ("tmdb_enabled", "Enable TMDB lookups", "bool"),
+    ("provider_priority_tv", "TV provider priority", "text"),
+    ("provider_priority_anime", "Anime provider priority", "text"),
+    ("provider_priority_movie", "Movie provider priority", "text"),
     ("share_discs", "Share what I file with the Shelfrip disc database (anonymous: disc fingerprint, title lengths and names only)", "bool"),
     ("makemkvcon_path", "MakeMKV command-line program", "text"),
     ("mkvtoolnix_dir", "MKVToolNix folder", "text"),
@@ -1394,6 +1404,12 @@ def _save_settings(values: dict) -> None:
                 raise ValueError("That isn't a folder Shelfrip can use. Pick one with Browse.")
             v = rel
         raw[key] = v
+    import anidb
+    anidb.validate_settings(raw)
+    import tvdb
+    tvdb.validate_settings(raw)
+    import providers
+    providers.validate_settings(raw)
     if password_changed and raw.get("opensubtitles_password"):
         import refsubs
         raw["opensubtitles_password"] = refsubs.protect(raw["opensubtitles_password"])
