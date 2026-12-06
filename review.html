@@ -1396,7 +1396,7 @@ function titleList(d){
     <tbody>${order.map(row).join("")}</tbody></table></div></details>`;
 }
 function driveCard(d){
-  // fil: being filed into the library. Rip again, Review now and "Not this one?" make no sense then.
+  // Filing uses the already-reviewed files; correction is available through Review beforehand.
   const m = d.match, fil = d.filing, live = d.ripping || d.elsewhere, busy = live || fil, ready = d.already && !busy && !d.filed;
   const pc = fil ? fil.pct : pctOf(d);
   const name = m ? `${m.title}${m.kind === "tv" && m.season ? ` · Season ${m.season}` : m.year ? ` (${m.year})` : ""}` : d.loaded ? (d.label || "(no label)") : "Empty";
@@ -1416,13 +1416,14 @@ function driveCard(d){
       </div>
     </div>
     ${busy || d.progress ? `<div class="bar"><i style="width:${pc}%"></i></div>` : ""}
+    ${m && d.loaded && !ready && !d.filed && !fil ? `<p class="help" style="margin:0">Wrong match? Once the rip finishes, open Review and choose “No, pick the right one”.</p>` : ""}
     ${titleList(d)}
     ${d.stuck && d.ripping ? `<div class="warn stuck"><b>This disc seems stuck.</b> ${esc(d.stuck)} Stop the rip, clean the disc, then click Rip again.</div>` : ""}
     ${d.loaded && fil ? `<div class="row">
       ${m && m.folder ? `<button data-review="${esc(m.folder)}">See filing</button>` : ""}<button data-act="eject" data-dev="${esc(d.device)}" title="Filing works from the rip folder, so the disc can come out">Eject</button>
     </div>` : d.loaded ? `<div class="row">
       ${ready && m && m.folder ? `<button class="gold" data-review="${esc(m.folder)}">Review now</button>` : ""}
-      ${m && !ready && !d.filed ? `<button data-notthis="1" title="The box art isn't what's in the drive? Fix it on the Review tab once it's ripped.">Not this one?</button>` : ""}
+
       ${choosing(d) ? `<button class="primary" data-pick="${esc(d.device)}" ${picksOf(d).size ? "" : "disabled"}>${esc(pickLabel(d, picksOf(d)))}</button>` : ""}
       ${d.ripping ? `<button data-act="cancel" data-dev="${esc(d.device)}" ${d.stuck ? 'class="primary"' : ""}>${d.stuck ? "Stop this rip" : "Cancel rip"}</button>`
         : `${d.already ? `<button data-act="rip_again" data-dev="${esc(d.device)}">${d.state === "in_plex" && d.rip_label === d.label ? "Rip anyway" : "Rip again"}</button>` : ""}<button data-act="eject" data-dev="${esc(d.device)}">Eject</button>`}
@@ -1542,7 +1543,6 @@ function renderDrives(j){
     };
     ["pointerup", "pointercancel", "blur"].forEach(ev => window.addEventListener(ev, release));
   }
-  el.querySelectorAll("[data-notthis]").forEach(b => b.onclick = () => toast("Got it", "Once it's ripped, open it on the Review tab and click \"No, pick the right one\". Shelfrip learns from the fix."));
 }
 function setupBox(items, head){
   return `<div class="warn" style="margin-bottom:14px">${head ? `<b>${esc(head)}</b><br>` : ""}${items.map(x =>
