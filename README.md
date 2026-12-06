@@ -6,6 +6,7 @@
 [![Tests](https://github.com/Shelfrip/ShelfRip/actions/workflows/tests.yml/badge.svg)](https://github.com/Shelfrip/ShelfRip/actions/workflows/tests.yml)
 [![MIT License](https://img.shields.io/github/license/Shelfrip/ShelfRip?color=F2B33D)](LICENSE.txt)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-support%20Shelfrip-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/shelfrip)
+[![Discord](https://img.shields.io/badge/Discord-join%20the%20chat-5865F2?logo=discord&logoColor=white)](https://discord.gg/NZYd8VJkgP)
 
 Rip your DVDs, Blu-rays and 4K discs, and Shelfrip names everything for Plex, Jellyfin, Emby or
 Kodi: the movie, every episode in the right order, and the special features.
@@ -233,7 +234,7 @@ an issue on [GitHub](https://github.com/Shelfrip/ShelfRip/issues/new/choose).
 - **A disc was named wrong?** [Tell us which one](https://github.com/Shelfrip/ShelfRip/issues/new?template=1-wrong-name.yml).
   These reports make the biggest difference.
 - **Questions, ideas, or your shelf to show off?** Post in [Discussions](https://github.com/Shelfrip/ShelfRip/discussions).
-- **Want to chat?** Join the [Shelfrip Discord](https://discord.gg/INVITE) for quick questions, testing and news. Bugs and
+- **Want to chat?** Join the [Shelfrip Discord](https://discord.gg/NZYd8VJkgP) for quick questions, testing and news. Bugs and
   decisions still live on GitHub, so anything useful found there gets linked back to an issue.
 - **Want to help?** See [CONTRIBUTING.md](CONTRIBUTING.md). You don't need to write code.
 - **News and new versions:** follow [@shelfrip.com](https://bsky.app/profile/shelfrip.com) on Bluesky.
