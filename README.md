@@ -145,6 +145,12 @@ never held up if the shared key is busy. To get one:
 
 ## Checking a disc
 
+Drive and Review cards show the disc number when known. Numbers parsed from the volume label
+or a database disc name are marked as guesses. In Review, use **Save disc number** to confirm
+or correct it; leave the field blank to mark it unknown. This saves the disc's identity without
+changing episode numbers, reviewed names or file paths. The correction stays with its saved
+record and is retained when choosing another title or starting naming over.
+
 ![The Review tab: each title on the disc with Keep or Skip, its type and its name](docs/review.png)
 
 Each ripped disc gets a card with the box art. If the cover isn't the disc in your hand, click

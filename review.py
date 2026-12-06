@@ -225,6 +225,7 @@ PLAN_LOCK = threading.Lock()
 def save_plan(folder: Path, plan: dict) -> None:
     """Write plan.json safely: to a temporary file first, then swapped in, so a crash or a full
     disk mid-save can never leave a half-written plan (and lose your names)."""
+    plan.update(identify.disc_number_info(plan))
     data = json.dumps({k: v for k, v in plan.items() if k not in ("job", "folder", "auto", "season_files", "subcheck")}, indent=2)
     tmp = folder / "plan.json.tmp"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -401,6 +402,30 @@ def _repair_files(folder: Path) -> bool:
     return False
 
 
+def set_disc_number(folder: Path, value) -> dict:
+    """Persist only disc identity; leave all reviewed names and destinations intact."""
+    if value is not None and (isinstance(value, bool) or not re.fullmatch(r"[1-9][0-9]{0,2}", str(value))):
+        raise ValueError("Disc number must be a whole number from 1 to 999, or blank for unknown.")
+    with PLAN_LOCK:
+        plan = json.loads((folder / "plan.json").read_text(encoding="utf-8"))
+        worker = THREADS.get(folder.name)
+        if (JOBS.get(folder.name, {}).get("state") == "running" or worker and worker.is_alive()
+                or plan.get("filing") or plan.get("status") == "filed"
+                or any(it.get("filed_to") for it in plan.get("items", []))):
+            raise ValueError("Change the disc number before filing; existing filed media is left unchanged.")
+        if plan.get("kind") not in ("movie", "tv"):
+            raise ValueError("Use the music release's disc-number control for audio CDs.")
+        plan.update(disc_number=int(value) if value is not None else None,
+                    disc_number_source="user", disc_number_confirmed=True, edited=True, hold=True)
+        save_plan(folder, plan)
+        return identify.disc_number_info(plan)
+
+
+def keep_disc_number(old: dict, plan: dict) -> None:
+    if old.get("disc_number_source") == "user":
+        plan.update(identify.disc_number_info(old))
+
+
 def start_over(folder: Path) -> dict:
     """Name a disc again from scratch, as if it had just been ripped: your edits and any match you
     picked are dropped (the old plan is kept as plan.old.json). Returns {plan} or {error}."""
@@ -434,6 +459,7 @@ def start_over(folder: Path) -> dict:
             plan["community_answer"] = old["community_answer"]  # so filing can still report it was wrong
         plan["planned_at"] = time.time()
         plan["hold"] = True  # you're looking at it: don't file it by itself
+        keep_disc_number(old, plan)
         save_plan(folder, plan)
         (folder / "subcheck.json").unlink(missing_ok=True)  # check the new names again
     if JOBS.get(folder.name, {}).get("state") == "error":
@@ -470,6 +496,7 @@ def list_plans() -> list[dict]:
         if plan.get("status") == "filed":
             continue
         plan["folder"] = p.parent.name
+        plan.update(identify.disc_number_info(plan))
         job = JOBS.get(p.parent.name)
         if job:
             plan["job"] = job_view(job)
@@ -1606,6 +1633,12 @@ class Handler(BaseHTTPRequestHandler):
                                                     b.get("season"), b.get("shift") or 0))
                 return self.send(200, refile_movie(str(b.get("folder") or ""), str(b.get("tmdb_id") or "")))
             folder = folder_path(b["folder"])
+            if u.path == "/api/discnumber":
+                try:
+                    number = set_disc_number(folder, b["number"])
+                except ValueError as exc:
+                    return self.send(400, {"error": str(exc)})
+                return self.send(200, {"disc_number_info": number})
             if u.path == "/api/play":
                 src = folder / Path(b["source"]).name
                 if b["source"].startswith("rip/"):  # a music CD's track
@@ -1653,6 +1686,7 @@ class Handler(BaseHTTPRequestHandler):
                     plan["community_answer"] = was
                 if proposed:  # Shelfrip's first suggestion, so filing can say you picked another
                     plan["proposed"] = proposed
+                keep_disc_number(old or {}, plan)
                 save_plan(folder, plan)
                 plan["folder"] = folder.name
                 return self.send(200, {"plan": plan})

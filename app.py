@@ -222,7 +222,8 @@ def identify_disc(dev: str, label: str, cfg: dict) -> dict | None:
                                and str(t.get("season")).isdigit() and str(t.get("episode")).isdigit()]
                         return {"kind": kind, "title": item.get("title"), "year": str(item.get("year") or ""),
                                 "tmdb_id": str((item.get("externalids") or {}).get("tmdb") or ""),
-                                "episodes": eps, "how": "TheDiscDB"}
+                                "episodes": eps, "how": "TheDiscDB",
+                                **identify.database_disc_number(d.get("name") or "")}
         except Exception:
             pass
     prev = discdb.learned(label)
@@ -470,7 +471,8 @@ class Ripper:
             eps = ident.get("episodes") or []
             self.match[d["device"]] = {"label": d["disc_label"], "kind": ident["kind"], "title": ident.get("title") or "",
                                        "year": ident.get("year") or "", "tmdb_id": ident.get("tmdb_id") or "",
-                                       "season": eps[0][0] if eps else None, "how": ident.get("how") or ""}
+                                       "season": eps[0][0] if eps else None, "how": ident.get("how") or "",
+                                       **identify.disc_number_info(ident, d["disc_label"])}
         else:  # box art only: a TMDB guess from the label, so the card isn't a blank circle while it rips
             try:
                 guess = label_guess(d["disc_label"], review.TMDB)
@@ -536,6 +538,11 @@ class Ripper:
                               "season": p.get("season"), "folder": p["folder"], "how": "named for review"}
             elif m and m.get("label") == d["label"]:
                 d["match"] = m
+            if d["loaded"]:
+                d.update(identify.disc_number_info(p or d.get("match") or {}, d["label"]))
+                if p and d.get("match"):
+                    self.match[d["device"]] = {**d["match"], "label": d["label"],
+                                               **identify.disc_number_info(p)}
             fs = review.filing_status(p) if p else None
             if fs:
                 d["filing"] = fs

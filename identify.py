@@ -236,6 +236,30 @@ def parse_label(label: str) -> dict:
     return out
 
 
+def disc_number_info(record: dict, label: str = "") -> dict:
+    """Display metadata only: never use a correction to renumber episodes or destinations."""
+    if record.get("kind") == "music":
+        return {}  # music has its own release/track disc numbering
+    if "disc_number" in record:
+        number = record["disc_number"]
+        if number is None or (type(number) is int and 1 <= number <= 999):
+            return {"disc_number": number, "disc_number_source": record.get("disc_number_source") or "label",
+                    "disc_number_confirmed": record.get("disc_number_confirmed") is True}
+    number = parse_label(label or record.get("disc_label") or "").get("disc")
+    return {"disc_number": number if number and number > 0 else None,
+            "disc_number_source": "label" if number and number > 0 else "",
+            "disc_number_confirmed": False}
+
+
+def database_disc_number(name: str) -> dict:
+    """A database disc name is still a parsed guess, even with a fingerprint match."""
+    info = disc_number_info({}, name)
+    if info["disc_number"] is not None:
+        info["disc_number_source"] = "database"
+        return info
+    return {}
+
+
 # --------------------------------------------------------------------------- TMDB
 
 class TMDB:
@@ -1673,6 +1697,11 @@ def plan_folder(folder: Path, rip_root: Path, tmdb: TMDB | None, lib: dict, cfg:
         "planner_version": PLANNER_VERSION,
         "warnings": warnings, "search_query": label_info["query"],
     })
+    plan.update(disc_number_info(plan))
+    if known and known.get("disc_name"):
+        number = database_disc_number(known["disc_name"])
+        if number.get("disc_number") is not None:
+            plan.update(number)
     if known_source:
         plan["match_source"] = known_source + (f"; {plan['match_source']}" if plan.get("match_source") else "")
     if known:
