@@ -232,7 +232,7 @@ def identify_disc(dev: str, label: str, cfg: dict) -> dict | None:
     return None
 
 
-def label_guess(label: str, tmdb) -> dict | None:
+def label_guess(label: str, tmdb, titles: list[dict] | None = None) -> dict | None:
     """Best TMDB guess from a disc label alone, just for the drive card's box art before the rip
     ('GAME_OF_THRONES_S2_D1' -> Game of Thrones, season 2). Never used to skip or name anything."""
     if not tmdb or not label:
@@ -245,7 +245,8 @@ def label_guess(label: str, tmdb) -> dict | None:
         query = query[:m.start()].strip()
     if len(query) < 3:
         return None
-    order = ("tv", "movie") if info.get("season") or info.get("episodes") else ("movie", "tv")
+    evidence = identify.episode_evidence(titles or [])
+    order = ("tv", "movie") if info.get("season") or info.get("episodes") or evidence else ("movie", "tv")
     for kind in order:
         found = tmdb.search(kind, query)[:5]
         dated = lambda r: (r.get("release_date") if kind == "movie" else r.get("first_air_date")) or ""
@@ -257,7 +258,8 @@ def label_guess(label: str, tmdb) -> dict | None:
             return {"kind": kind, "title": title, "tmdb_id": str(r["id"]),
                     "year": identify.year_of(r.get("release_date") if kind == "movie" else r.get("first_air_date")),
                     "season": (info.get("season") or 1) if kind == "tv" else None,
-                    "how": "its disc label (a guess until it's named)"}
+                    "provisional": True,
+                    "how": (evidence + " (a guess until reviewed)") if evidence else "its disc label (a guess until it's named)"}
     return None
 
 
@@ -321,6 +323,7 @@ class Ripper:
         self._told_folder = ""
         self._locks_checked = False
         self.beat = time.time()
+        rip_all.ON_TITLES.append(self.refine_guess)
         rip_all.ON_DONE.append(self.after_rip)
         rip_all.ON_LOW_SPACE.append(lambda why: notify("Rip folder is full", why))
         rip_all.ON_CHOOSE.append(lambda dev, label: notify(f"{dev}: choose the titles", f"{label} is read. Tick the titles to rip on its drive card, then press Rip."))
@@ -479,6 +482,20 @@ class Ripper:
             if guess:
                 self.match[d["device"]] = {"label": d["disc_label"], **guess}
         return ident or {}  # {} = looked, not recognised (in_plex_already won't look again)
+
+    def refine_guess(self, device: str, label: str, titles: list[dict]) -> None:
+        """Reconsider label-only box art when the scan supplies episode evidence."""
+        old = self.match.get(device)
+        if old and old.get("label") == label and not old.get("provisional"):
+            return  # an identified disc takes precedence over a runtime guess
+        if not identify.episode_evidence(titles):
+            return
+        try:
+            guess = label_guess(label, review.TMDB, titles)
+            if guess:
+                self.match[device] = {"label": label, **guess}
+        except Exception as exc:
+            rip_all.log(f"{device}: couldn't refine the disc-label guess ({exc})")
 
     def after_rip(self, disc: dict, out_dir) -> None:
         """Name the new rip straight away so it's waiting on the Review tab."""

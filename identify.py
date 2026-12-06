@@ -855,16 +855,22 @@ def looks_like_tv(titles: list[dict], label_info: dict, lib_show: dict | None) -
     otherwise judged from the run times (several similar episode-length titles, no feature)."""
     if label_info["season"] is not None or label_info.get("episodes") or lib_show:
         return True
-    longs = [t["duration_seconds"] for t in titles if t["duration_seconds"] >= 15 * 60]
-    if not longs:
-        return False
-    if max(longs) >= 70 * 60 and len([d for d in longs if d >= 70 * 60]) <= 2:
-        return False
-    if len(longs) >= 3:
-        med = statistics.median(longs)
-        similar = [d for d in longs if abs(d - med) <= 0.25 * med]
-        return len(similar) >= 3 and med <= 70 * 60
-    return False
+    return bool(episode_evidence(titles))
+
+
+def episode_evidence(titles: list[dict]) -> str:
+    """Soft evidence only: distinct episode-length titles, without a competing feature."""
+    usable = [t for t in titles if not any(k in t for k in ("_duplicate_of", "skipped_duplicate_of"))
+              and t.get("skip_kind") not in ("copy", "scene", "play_all")]
+    longs = [t.get("duration_seconds", 0) for t in usable if t.get("duration_seconds", 0) >= 15 * 60]
+    if len(longs) < 3 or max(longs) >= 70 * 60:
+        return ""
+    med = statistics.median(longs)
+    similar = [d for d in longs if abs(d - med) <= 0.20 * med]
+    if len(similar) < 3 or len(similar) < 0.75 * len(longs):
+        return ""
+    return f"{len(similar)} similar titles around {round(med / 60)} minutes suggest TV episodes"
+
 
 
 # --------------------------------------------------------------------------- planners
@@ -1664,6 +1670,10 @@ def plan_folder(folder: Path, rip_root: Path, tmdb: TMDB | None, lib: dict, cfg:
                     lib_show = None  # use the remembered show, not a fuzzy library match
 
     is_tv = override["kind"] == "tv" if override.get("kind") else looks_like_tv(titles, label_info, lib_show)
+    if is_tv and not override.get("kind") and label_info["season"] is None and not label_info.get("episodes") and not lib_show:
+        evidence = episode_evidence(titles)
+        if evidence:
+            warnings.append(evidence + ". This is a guess: check the show, season and episode order before filing.")
     if is_tv:
         plan = plan_tv(folder, rip_root, disc, titles, label_info, tmdb, lib, lib_show, cfg, warnings)
     else:
