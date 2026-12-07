@@ -51,7 +51,8 @@ class Optical(unittest.TestCase):
     def test_discovery_empty_and_filter_do_not_scan_make_mkv(self):
         other = mac.device_id({**INFO, "DRDeviceIORegistryEntryPathKey": "IOService:/USB/DVD@2"})
         self.assertNotEqual(other, DEVICE)
-        with patch.object(sys, "platform", "darwin"), patch.object(mac, "scan_drives", return_value=[]) as scan, \
+        with patch.object(sys, "platform", "darwin"), patch.object(os, "name", "posix"), \
+                patch.object(mac, "scan_drives", return_value=[]) as scan, \
                 patch.object(rip_all, "run_makemkv") as run:
             self.assertEqual(rip_all.scan_drives({}), [])
             run.assert_not_called()
@@ -231,7 +232,15 @@ class Native(unittest.TestCase):
         self.assertEqual(len({d["device"] for d in drives}), len(drives))
         for drive in drives:
             self.assertRegex(drive["device"], r"^macos:[0-9a-f]{24}$")
-        self.assertIn(os.getpid(), mac.process_ids({Path(sys.executable).resolve().name}))
+        # Framework Python can run Python.app rather than the sys.executable launcher.
+        # Use a known native executable to verify process identity on either build.
+        proc = subprocess.Popen(["/bin/sleep", "30"])
+        try:
+            self.assertIn(proc.pid, mac.process_ids({"sleep"}))
+            self.assertNotIn(os.getpid(), mac.process_ids({"sleep"}))
+        finally:
+            proc.terminate()
+            proc.wait(timeout=5)
 
     def test_real_private_keychain_round_trip_and_lock(self):
         from macos_native import CoreFoundation, bind, framework

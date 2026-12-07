@@ -93,9 +93,21 @@ class Background(unittest.TestCase):
                 with urllib.request.urlopen(req, timeout=5) as response:
                     return json.load(response)
 
+            def launch():
+                # background.launch allows 30s to start and 3s to clean up on failure.
+                try:
+                    result = subprocess.run(launcher, env=env, capture_output=True, text=True, timeout=40)
+                except subprocess.TimeoutExpired:
+                    self.fail("Launcher timed out. Startup log:\n" + startup_log())
+                self.assertEqual(result.returncode, 0, result.stderr + "\n" + startup_log())
+                return result
+
+            def startup_log():
+                log = data / "shelfrip.log"
+                return log.read_text(errors="replace") if log.exists() else "No startup log created."
+
             try:
-                started = subprocess.run(launcher, env=env, capture_output=True, text=True, timeout=20)
-                self.assertEqual(started.returncode, 0, started.stderr)
+                started = launch()
                 self.assertIn("started in the background", started.stdout)
                 settings = request("/api/settings")
                 self.assertTrue(settings["desktop"]["background"])
@@ -103,8 +115,7 @@ class Background(unittest.TestCase):
                 self.assertIn("not implemented" if sys.platform == "darwin" else "No graphical session",
                               settings["desktop"]["tray_error"])
                 boot = request("/api/drives")["boot"]
-                again = subprocess.run(launcher, env=env, capture_output=True, text=True, timeout=20)
-                self.assertEqual(again.returncode, 0, again.stderr)
+                again = launch()
                 self.assertIn("already running", again.stdout)
                 self.assertEqual(request("/api/drives")["boot"], boot)
                 self.assertTrue(request("/api/restart", True)["ok"])
