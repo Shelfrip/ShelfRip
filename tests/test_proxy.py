@@ -35,8 +35,11 @@ class ProxyAccess(unittest.TestCase):
                     for name, value in extra:
                         conn.putheader(name, value)
                     if method == "POST":
-                        conn.putheader("Content-Length", "13")
-                    conn.endheaders(b'{"folder":""}' if method == "POST" else None)
+                        # /api/scan accepts an empty body. A forbidden origin is rejected
+                        # before reading one: sending a body afterwards can reset the
+                        # socket on Windows before the client receives the 403 response.
+                        conn.putheader("Content-Length", "0")
+                    conn.endheaders()
                     response = conn.getresponse()
                     response.read()
                     return response.status

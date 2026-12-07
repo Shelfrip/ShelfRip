@@ -1,7 +1,7 @@
 """Build/install/update lifecycle in temporary homes, without touching the user's install."""
 import hashlib
-import io
 import http.client
+import io
 import json
 import os
 from pathlib import Path
@@ -160,7 +160,7 @@ class Installation(unittest.TestCase):
                     try:
                         if request("/api/version")["current"] == self.version:
                             break
-                    except (OSError, http.client.HTTPException):  # the old copy can stop mid-reply while it restarts
+                    except OSError:
                         pass
                     time.sleep(0.05)
                 else:
@@ -171,7 +171,9 @@ class Installation(unittest.TestCase):
                     try:
                         if request("/api/version")["current"] == "99.0.0":
                             break
-                    except (OSError, http.client.HTTPException):  # the old copy can stop mid-reply while it restarts
+                    except (OSError, http.client.HTTPException):
+                        # The old process may exit after headers but before the body.
+                        # Keep waiting for a complete response from the new version.
                         pass
                     time.sleep(0.05)
                 else:
@@ -231,7 +233,8 @@ class Installation(unittest.TestCase):
                 while time.monotonic() < deadline:
                     try:
                         request("/api/version")
-                    except OSError:
+                    except (OSError, http.client.HTTPException):
+                        # The process can exit after headers but before its response body.
                         break
                     time.sleep(0.1)
             except OSError:
