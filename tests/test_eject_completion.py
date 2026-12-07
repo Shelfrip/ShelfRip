@@ -38,6 +38,7 @@ class EjectCompletion(unittest.TestCase):
                     log = stack.enter_context(patch.object(rip_all, 'log'))
                     stack.enter_context(patch.object(rip_all, 'record_disc_metadata'))
                     if audio:
+                        stack.enter_context(patch('macos_support.media_device', return_value='E:'))
                         stack.enter_context(patch.object(music, 'find_cyanrip', return_value='cyanrip'))
                         stack.enter_context(patch.object(music, 'read_cdtext', return_value={}))
                         stack.enter_context(patch.object(music, 'drive_offset', return_value=0))
