@@ -55,3 +55,30 @@ Before a pull request:
 4. If you change how something is named, say which discs you tried it on.
 
 By contributing, you agree your work is released under the [MIT License](LICENSE.txt).
+
+## Commit and pull request titles
+
+Use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) for commits and PR titles:
+
+- `feat: add brrr notifications`
+- `fix(linux): handle an unavailable optical drive`
+- `docs: explain library configuration`
+- `feat(api)!: remove the old notification endpoint`
+
+Supported types are `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`,
+`ci`, `chore` and `revert`. A scope is optional; use letters, digits, dots, underscores,
+slashes or hyphens, such as `linux` or `ui/review`. Write a short description after `: `.
+
+The **Conventional PR title** check runs when a PR is opened, edited, updated or reopened.
+PRs are intended to be squash merged, with the **Pull request title and description**
+option, so each PR produces one Conventional Commit in the release history. Before
+merging, check that the final squash title still matches the validated PR title.
+
+For breaking changes, use `!` in the title and describe the change and migration in a
+`BREAKING CHANGE: ...` paragraph in the PR description. Keep that paragraph in the squash
+commit body. `feat` produces a minor release, `fix` and `perf` produce a patch release,
+and breaking changes produce a major release. Documentation and maintenance changes
+normally wait for the next releasable change.
+
+See [release maintenance](docs/releases.md) for the required repository settings and
+release-please setup. Existing commit history does not need rewriting.
