@@ -10,7 +10,7 @@ class DiscCorrection(unittest.TestCase):
         subprocess.run(['node','-e',r'''
 const fs=require('fs'),vm=require('vm'),assert=require('assert/strict');
 const html=fs.readFileSync('review.html','utf8');
-const c=vm.createContext({esc:String,poster:()=>'<div></div>',ring:()=>'',pctOf:()=>0,stateText:()=>'',titleList:()=>'',choosing:()=>false});
+const c=vm.createContext({esc:String,poster:()=>'<div></div>',ring:()=>'',pctOf:()=>0,stateText:()=>'',titleList:()=>'',discNumberText:()=>'',discNumberSource:()=>'',choosing:()=>false});
 vm.runInContext(html.slice(html.indexOf('function driveCard('),html.indexOf('function queueCards(')),c);
 const d={loaded:true,device:'/dev/sr0',label:'DISC',rip_label:'DISC',match:{title:'Guess',kind:'movie',folder:'DISC__1'}};
 for(const state of [{ripping:true},{}, {filing:{pct:10}}, {filed:true}]) {

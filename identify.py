@@ -237,6 +237,30 @@ def parse_label(label: str) -> dict:
     return out
 
 
+def disc_number_info(record: dict, label: str = "") -> dict:
+    """Display metadata only: never use a correction to renumber episodes or destinations."""
+    if record.get("kind") == "music":
+        return {}  # music has its own release/track disc numbering
+    if "disc_number" in record:
+        number = record["disc_number"]
+        if number is None or (type(number) is int and 1 <= number <= 999):
+            return {"disc_number": number, "disc_number_source": record.get("disc_number_source") or "label",
+                    "disc_number_confirmed": record.get("disc_number_confirmed") is True}
+    number = parse_label(label or record.get("disc_label") or "").get("disc")
+    return {"disc_number": number if number and number > 0 else None,
+            "disc_number_source": "label" if number and number > 0 else "",
+            "disc_number_confirmed": False}
+
+
+def database_disc_number(name: str) -> dict:
+    """A database disc name is still a parsed guess, even with a fingerprint match."""
+    info = disc_number_info({}, name)
+    if info["disc_number"] is not None:
+        info["disc_number_source"] = "database"
+        return info
+    return {}
+
+
 # --------------------------------------------------------------------------- TMDB
 
 class TMDB:
@@ -621,11 +645,16 @@ def library_show_match(lib: dict, query: str) -> dict | None:
 EXTRA_TAGGED = re.compile(r"-(?:behindthescenes|deleted|deletedscene|featurette|interview|scene|short|trailer|other|clip|extra)\d*$", re.I)
 
 
+def has_tmdb_id(entry: dict, tmdb_id: str) -> bool:
+    """A numeric ID is only comparable within its provider's namespace."""
+    return bool(tmdb_id) and str(entry.get("id_src") or "").lower() == "tmdb" and str(entry.get("id") or "") == str(tmdb_id)
+
+
 def episodes_in_library(lib: dict, tmdb_id: str, title_norm: str, season: int) -> set[int]:
     """Episode numbers of `season` already filed for this show (matched by TMDB id, else by name)."""
     eps: set[int] = set()
     for s in lib["shows"]:
-        if (tmdb_id and s["id"] == str(tmdb_id)) or (not tmdb_id and s["norm"] == title_norm):
+        if has_tmdb_id(s, tmdb_id) or (not tmdb_id and s["norm"] == title_norm):
             for f in s["folder"].rglob("*"):
                 m = EP_RE.search(f.name)
                 if m and int(m.group(1)) == season and f.suffix.lower() in (".mkv", ".mp4", ".avi", ".m4v"):
@@ -708,12 +737,13 @@ VIDEO_EXT = (".mkv", ".mp4", ".avi", ".m4v", ".ts", ".m2ts")
 
 
 def library_folders(plan: dict, lib: dict) -> list[dict]:
-    """The library's folders for this plan's film or show: by TMDB id, else by title (and year)."""
+    """Match confirmed IDs first; title/year cannot override conflicting provider identities."""
     tid = str(plan.get("tmdb_id") or "")
     t_norm, year = norm(plan.get("title") or ""), str(plan.get("year") or "")
     return [x for x in lib.get("shows" if plan.get("kind") == "tv" else "movies", [])
-            if (tid and x["id_src"] == "tmdb" and x["id"] == tid)
-            or (x["norm"] == t_norm and (not year or not x["year"] or x["year"] == year))]
+            if has_tmdb_id(x, tid)
+            or ((not tid or not x.get("id")) and x["norm"] == t_norm
+                and (not year or not x["year"] or x["year"] == year))]
 
 
 def library_copies(plan: dict, lib: dict, cfg: dict) -> dict[str, list[dict]]:
@@ -901,16 +931,22 @@ def looks_like_tv(titles: list[dict], label_info: dict, lib_show: dict | None) -
     otherwise judged from the run times (several similar episode-length titles, no feature)."""
     if label_info["season"] is not None or label_info.get("episodes") or lib_show:
         return True
-    longs = [t["duration_seconds"] for t in titles if t["duration_seconds"] >= 15 * 60]
-    if not longs:
-        return False
-    if max(longs) >= 70 * 60 and len([d for d in longs if d >= 70 * 60]) <= 2:
-        return False
-    if len(longs) >= 3:
-        med = statistics.median(longs)
-        similar = [d for d in longs if abs(d - med) <= 0.25 * med]
-        return len(similar) >= 3 and med <= 70 * 60
-    return False
+    return bool(episode_evidence(titles))
+
+
+def episode_evidence(titles: list[dict]) -> str:
+    """Soft evidence only: distinct episode-length titles, without a competing feature."""
+    usable = [t for t in titles if not any(k in t for k in ("_duplicate_of", "skipped_duplicate_of"))
+              and t.get("skip_kind") not in ("copy", "scene", "play_all")]
+    longs = [t.get("duration_seconds", 0) for t in usable if t.get("duration_seconds", 0) >= 15 * 60]
+    if len(longs) < 3 or max(longs) >= 70 * 60:
+        return ""
+    med = statistics.median(longs)
+    similar = [d for d in longs if abs(d - med) <= 0.20 * med]
+    if len(similar) < 3 or len(similar) < 0.75 * len(longs):
+        return ""
+    return f"{len(similar)} similar titles around {round(med / 60)} minutes suggest TV episodes"
+
 
 
 # --------------------------------------------------------------------------- planners
@@ -1184,7 +1220,7 @@ def plan_movie(folder: Path, disc: dict, titles: list[dict], label_info: dict,
     movie_dir = (f"{top}\\{fmt_folder}\\" if cfg.get("format_folders") else f"{top}\\") + f"{base_name}{tag}"
     movie_dir = reuse_library_folder(movie_dir, title, year, tid, lib["movies"], cfg, warnings)
     for m in lib["movies"]:
-        if tid and m["id"] == tid:
+        if has_tmdb_id(m, tid):
             warnings.append("Already in library: " + "\\".join(x for x in (m["format_folder"], m["folder_name"]) if x))
 
     bonus = bool(match) and bonus_disc(main_min, match.get("runtime") or 0)
@@ -1720,6 +1756,10 @@ def plan_folder(folder: Path, rip_root: Path, tmdb: TMDB | None, lib: dict, cfg:
                     lib_show = None  # use the remembered show, not a fuzzy library match
 
     is_tv = override["kind"] == "tv" if override.get("kind") else looks_like_tv(titles, label_info, lib_show)
+    if is_tv and not override.get("kind") and label_info["season"] is None and not label_info.get("episodes") and not lib_show:
+        evidence = episode_evidence(titles)
+        if evidence:
+            warnings.append(evidence + ". This is a guess: check the show, season and episode order before filing.")
     if is_tv:
         plan = plan_tv(folder, rip_root, disc, titles, label_info, tmdb, lib, lib_show, cfg, warnings)
     else:
@@ -1729,6 +1769,11 @@ def plan_folder(folder: Path, rip_root: Path, tmdb: TMDB | None, lib: dict, cfg:
         "planner_version": PLANNER_VERSION,
         "warnings": warnings, "search_query": label_info["query"],
     })
+    plan.update(disc_number_info(plan))
+    if known and known.get("disc_name"):
+        number = database_disc_number(known["disc_name"])
+        if number.get("disc_number") is not None:
+            plan.update(number)
     if known_source:
         plan["match_source"] = known_source + (f"; {plan['match_source']}" if plan.get("match_source") else "")
     if known:

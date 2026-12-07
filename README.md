@@ -71,6 +71,13 @@ server expects it.
 - **Skips what you already have.** A disc that's already in your library in the same or better
   quality isn't ripped again.
 - **Rips music CDs** too, to FLAC with cover art and lyrics, named from MusicBrainz.
+- **Browse your existing library.** The Library tab's Complete library view searches movies,
+  shows and music albums in your configured library folders, including additional libraries.
+  Expand a title to see its seasons, episodes, files and locations. Refresh library (or Rebuild
+  report) updates the inventory without moving files, awarding XP or requiring Plex. Local NFO
+  metadata supplies titles and IDs when available; music uses Artist/Album folders. Hidden
+  folders are excluded, and unavailable folders or skipped links are reported under Library
+  folders. Configure linked folders as library sources to include them.
 - **Makes it a bit of a game.** Every disc you file earns XP towards your next rank, with daily goals,
   streaks and badges, and your collection fills a shelf.
 
@@ -172,6 +179,12 @@ switch must be on. Alerts use the same events as desktop notifications, includin
 rips and filed discs. Delivery failures do not stop ripping or filing.
 
 ## Checking a disc
+
+Drive and Review cards show the disc number when known. Numbers parsed from the volume label
+or a database disc name are marked as guesses. In Review, use **Save disc number** to confirm
+or correct it; leave the field blank to mark it unknown. This saves the disc's identity without
+changing episode numbers, reviewed names or file paths. The correction stays with its saved
+record and is retained when choosing another title or starting naming over.
 
 ![The Review tab: each title on the disc with Keep or Skip, its type and its name](docs/review.png)
 

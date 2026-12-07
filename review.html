@@ -778,6 +778,32 @@ function render(){
   discs.forEach((p, i) => wire(p, i));
 }
 
+function discNumberText(p){
+  return Number.isInteger(p.disc_number) && p.disc_number > 0 && p.disc_number <= 999
+    ? `Disc ${p.disc_number}${p.disc_number_confirmed ? '' : ' (guess)'}` : '';
+}
+function discNumberSource(p){
+  if(p.disc_number_source === 'user') return p.disc_number == null ? 'Marked unknown in Review' : 'Confirmed in Review';
+  if(!discNumberText(p)) return '';
+  return p.disc_number_source === 'database' ? 'Guessed from the database disc name' : 'Guessed from the volume label';
+}
+function wireDiscNumber(el,p,msg,rerender){
+  const button=$('.disc-number-save',el);
+  if(!button) return;
+  button.onclick=async()=>{
+    const input=$('.disc-number-value',el), value=input.value.trim();
+    if(value && !/^[1-9][0-9]{0,2}$/.test(value)){msg.textContent='Disc number must be 1–999, or blank for unknown.';return;}
+    el.dispatchEvent(new Event('change'));
+    button.disabled=true;
+    try{
+      const result=await api('/api/discnumber',{folder:p.folder,number:value || null});
+      Object.assign(p,result.disc_number_info,{hold:true,edited:true});
+      if(p.auto) p.auto.blocked=['you chose to review it'];
+      rerender();
+    }catch(e){msg.textContent=e.message;button.disabled=false;}
+  };
+}
+
 function destinationLine(path){
   const leaf = String(path).split(/[\\/]/).pop();
   return `<details class="destination"><summary>${esc(leaf)}</summary><span class="full-path">${esc(path)}</span></details>`;
@@ -825,10 +851,15 @@ function card(p, i){
           <div class="row">${confChip(p)}<span class="chip">${kind}</span><span class="chip">${esc(p.format)}</span>
             ${p.tmdb_id ? `<a class="chip" href="https://www.themoviedb.org/${p.kind==="tv"?"tv":"movie"}/${esc(p.tmdb_id)}" target="_blank" rel="noopener">TMDB ${esc(p.tmdb_id)}</a>` : `<span class="chip warnc">no TMDB match</span>`}
             <span class="chip">disc: ${esc(p.disc_label)}</span></div>
-          <div class="title">${esc(p.title)}${p.year ? ` (${esc(p.year)})` : ""}${p.kind === "tv" && epRange(p) ? `<div style="color:var(--muted);font-size:18px;font-weight:500;margin-top:2px">${esc(epRange(p))}</div>` : ""}</div>
+          <div class="title">${esc(p.title)}${p.year ? ` (${esc(p.year)})` : ""}${discNumberText(p) ? ` · ${esc(discNumberText(p))}` : ''}${p.kind === "tv" && epRange(p) ? `<div style="color:var(--muted);font-size:18px;font-weight:500;margin-top:2px">${esc(epRange(p))}</div>` : ""}</div>
           <div class="blurb" style="color:var(--muted);max-width:640px;font-size:13px"></div>
           ${p.match_source ? `<div style="color:var(--muted);font-size:12px">Matched via ${esc(p.match_source)}</div>` : ""}
           <div class="row"><span>Does the cover match the disc in your hand?</span><button class="chg">No, pick the right one</button></div>
+          <div class="row" style="flex-wrap:wrap;margin-top:8px">
+            <label>Disc number <input class="disc-number-value" type="number" min="1" max="999" step="1" placeholder="Unknown" value="${esc(p.disc_number ?? '')}" style="width:90px"></label>
+            <button type="button" class="disc-number-save">Save disc number</button>
+          </div>
+          <p class="help">${esc(discNumberSource(p))}${discNumberSource(p) ? '. ' : ''}Leave blank for unknown. Saving this number does not change episode numbers or file paths.</p>
         </div>
       </div>
       <div class="search">
@@ -1037,6 +1068,7 @@ function wire(p, i){
     } catch(e){ msg.textContent = e.message; so.disabled = false; }
   };
   if (p.kind === "music") return wireMusic(p, i, msg, rerender);
+  wireDiscNumber(el,p,msg,rerender);
   el.querySelectorAll(".play").forEach(b => b.onclick = () => api("/api/play", {folder:p.folder, source:p.items[b.dataset.j].source}).catch(e => msg.textContent = e.message));
   el.querySelectorAll(".actb").forEach(b => b.onclick = () => { el.dispatchEvent(new Event("change")); p.items[b.dataset.j].action = b.dataset.v; rerender(); });
   el.querySelectorAll(".typ").forEach(s => s.onchange = () => { setType(p, p.items[s.dataset.j], s.value); rerender(); });
@@ -1270,7 +1302,7 @@ function showTab(t){
   $("#list").classList.toggle("hide", t !== "review");
   $("#settingsTab").classList.toggle("hide", t !== "settings");
   $("#libraryTab").classList.toggle("hide", t !== "library");
-  if (t === "library"){ renderShelf(); loadReport(false); loadSeasons(); loadProgress(false).then(() => TAB === "library" && renderShelf()); }
+  if (t === "library"){ renderShelf(); loadLibrary(false); loadReport(false); loadSeasons(); loadProgress(false).then(() => TAB === "library" && renderShelf()); }
   $("#scan").classList.toggle("hide", t !== "review");
   $("#importbtn").classList.toggle("hide", t !== "review");
   $("#sub").classList.toggle("hide", t !== "review");
@@ -1444,7 +1476,7 @@ function driveCard(d){
   // Filing uses the already-reviewed files; correction is available through Review beforehand.
   const m = d.match, fil = d.filing, live = d.ripping || d.elsewhere, busy = live || fil, ready = d.already && !busy && !d.filed;
   const pc = fil ? fil.pct : pctOf(d);
-  const name = m ? `${m.title}${m.kind === "tv" && m.season ? ` · Season ${m.season}` : m.year ? ` (${m.year})` : ""}` : d.loaded ? (d.label || "(no label)") : "Empty";
+  const name = !d.loaded ? "Empty" : (m ? `${m.title}${m.kind === "tv" && m.season ? ` · Season ${m.season}` : m.year ? ` (${m.year})` : ""}` : d.label || "(no label)") + (discNumberText(d) ? ` · ${discNumberText(d)}` : '');
   const art = !d.loaded ? `<svg width="72" height="72" viewBox="0 0 72 72" aria-hidden="true"><circle cx="36" cy="36" r="30" fill="none" stroke="var(--line2)" stroke-width="2" stroke-dasharray="4 6"/><circle cx="36" cy="36" r="8" fill="none" stroke="var(--line2)" stroke-width="2"/></svg>`
     : m ? poster(m.kind, m.tmdb_id, m.kind === "tv" ? m.season : null, m.title).replace('</div>', busy ? `<span class="ring">${ring(pc, 40, 5, "var(--accent)")}</span></div>` : '</div>')
     : `<svg width="72" height="72" viewBox="0 0 72 72" aria-hidden="true"><circle cx="36" cy="36" r="30" fill="var(--card2)"/>${busy ? `<circle cx="36" cy="36" r="30" fill="none" stroke="var(--accent)" stroke-width="6" stroke-linecap="round" stroke-dasharray="${(188.5 * pc / 100).toFixed(1)} 188.5" transform="rotate(-90 36 36)"/>` : ""}<circle cx="36" cy="36" r="8" fill="var(--bg)" stroke="var(--line2)" stroke-width="2"/></svg>`;
@@ -1456,6 +1488,7 @@ function driveCard(d){
       <div style="display:grid;gap:3px;min-width:0">
         <span class="dev">DRIVE ${esc(d.device)}</span>
         <span class="lab">${esc(name)}</span>
+        ${d.loaded && discNumberSource(d) ? `<span class="help">${esc(discNumberSource(d))}</span>` : ''}
         ${m && d.loaded ? `<span style="color:var(--muted);font-size:12px">disc: ${esc(d.label)}${m.how ? ` · recognised from ${esc(m.how)}` : ""}</span>` : ""}
         <span class="st ${fil ? "live" : bad ? "err" : live ? "live" : ready ? "ready" : d.filed || d.state === "done" && d.rip_label === d.label ? "ok" : ""}">${esc(st)}</span>
       </div>
@@ -1489,7 +1522,8 @@ function queueCards(){
     return `<button class="qcard" data-open="${i}">
       ${p.kind === "music" ? poster("music", "", null, t, "", p.release) : poster(p.kind, p.tmdb_id, p.kind === "tv" ? p.season : null, t)}
       <span style="flex:1;display:grid;gap:4px;min-width:0">
-        <b style="font-size:15px">${esc(t)}${p.kind === "tv" && p.season ? ` · Season ${p.season}` : p.year ? ` (${esc(p.year)})` : ""}</b>
+        <b style="font-size:15px">${esc(t)}${p.kind === "tv" && p.season ? ` · Season ${p.season}` : p.year ? ` (${esc(p.year)})` : ""}${discNumberText(p) ? ` · ${esc(discNumberText(p))}` : ''}</b>
+        ${discNumberSource(p) ? `<span class="help">${esc(discNumberSource(p))}</span>` : ''}
         <span style="color:var(--muted)">${what}</span>
         <span class="row">${p.job && p.job.state === "running" ? `<span class="chip">Filing ${p.job.total_bytes ? Math.round(100 * p.job.done_bytes / p.job.total_bytes) : 0}%</span>` : confChip(p)}${auto ? `<span class="chip">files itself ${p.auto.at * 1000 <= Date.now() ? "in a moment" : "at " + new Date(p.auto.at * 1000).toLocaleTimeString([], {hour:"numeric", minute:"2-digit"})}</span>` : ""}</span>
       </span>
@@ -1809,11 +1843,16 @@ function renderSeasons(el){
       ${x.done ? `<span class="chip xp" title="Every episode">✓ Complete</span>` : ""}</div>`).join("")}</div></section>`;
   hydrate(el);
 }
+function sharingMessage(counts, enabled){
+  if (!enabled) return "Sharing is off. Turn it on in Settings to contribute future discs.";
+  if (!counts.shared) return "Sharing is on. When you file a disc, its identification can help other collectors.";
+  return `Anyone who rips the same disc now gets it named for them.${counts.pioneer ? ` ${counts.pioneer} of yours were the first ever added.` : ""}`;
+}
 function renderShelf(){
   const tab = $("#libraryTab");
-  if (!$("#shelfBox", tab)) tab.innerHTML = `<div id="shelfBox"></div><div id="reportBox" style="margin-top:28px"></div>`;
+  if (!$("#shelfBox", tab)) tab.innerHTML = `<div id="existingLibraryBox"></div><div id="shelfBox"></div><div id="reportBox" style="margin-top:28px"></div>`;
   const el = $("#shelfBox", tab), g = PROG;
-  if (!g || g.none){ el.innerHTML = `<p class="empty">Your shelf fills up as you file discs.</p>`; return; }
+  if (!g || g.none){ el.innerHTML = `<p class="empty">No discs filed with ShelfRip yet. Existing media appears in the complete library above.</p>`; return; }
   const c = g.counts, seen = el.dataset.n ? +el.dataset.n : c.discs;
   const ranks = g.ranks.map(r => `<div class="rank ${g.level >= r.level ? (g.rank === r.name ? "cur" : "got") : ""}"><span class="n">${r.level}</span>
       <div style="display:grid"><b style="${g.level >= r.level ? "" : "color:var(--muted)"}">${esc(r.name)}</b>
@@ -1825,7 +1864,7 @@ function renderShelf(){
       ${b.earned ? "" : `<div class="bar"><i style="width:${Math.round(100 * b.have / b.need)}%"></i></div><span style="color:var(--muted);font-size:11px">${b.have} / ${b.need}</span>`}</div>`).join("");
   el.innerHTML = `
     <section class="panel" style="margin-bottom:20px;display:grid;gap:14px">
-      <div class="row" style="align-items:baseline;gap:12px"><h1 style="margin:0;font-size:26px">Your collection</h1>
+      <div class="row" style="align-items:baseline;gap:12px"><h1 style="margin:0;font-size:26px">Filed with ShelfRip</h1>
         <span style="color:var(--muted)">${c.discs} disc${c.discs === 1 ? "" : "s"}${g.total ? ` · ${Math.max(0, g.total - c.discs)} to go to your goal of ${g.total}` : ""}</span></div>
       <div class="row">${[`${c.movies} movies`, `${c.tv} TV discs`, c.music ? `${c.music} CDs` : "", `${c.episodes} episodes`, `${c.extras} extras`, `${c.hours} hours`, `best streak ${g.best_streak} day${g.best_streak === 1 ? "" : "s"}`].filter(Boolean).map(x => `<span class="chip">${x}</span>`).join("")}</div>
       <div id="collBox"></div>
@@ -1840,19 +1879,94 @@ function renderShelf(){
     <section class="panel" style="display:flex;gap:20px;align-items:center;flex-wrap:wrap">
       <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><circle cx="17" cy="9" r="2.5"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M15 15c3 0 6 2 6 5"/></svg>
       <div style="flex:1 1 360px;display:grid;gap:4px"><h2 style="margin:0;font-size:18px">${c.shared ? `You've shared ${c.shared} disc${c.shared === 1 ? "" : "s"} with other collectors` : "Help other collectors"}</h2>
-        <span style="color:var(--muted)">${c.shared ? `Anyone who rips the same disc now gets it named for them.${c.pioneer ? ` ${c.pioneer} of yours were the first ever added.` : ""}` : "Turn on sharing in Settings, and every disc you file makes the next person's rip of it more reliable."}</span></div>
+        <span style="color:var(--muted)">${esc(sharingMessage(c, g.sharing ?? SHARING))}</span></div>
     </section>`;
   renderColl($("#collBox", el), g, seen);
   renderSeasons($("#seasonBox", el));
   el.dataset.n = c.discs;
 }
+// Existing media is a filesystem inventory, separate from the rip history and XP below.
+let libraryTimer, libraryRequest = 0, libraryOffset = 0;
+function initLibraryBrowser(){
+  const el = $('#existingLibraryBox');
+  if (!el || $('#librarySearch', el)) return;
+  el.innerHTML = `<section class="panel" style="margin-bottom:28px">
+    <h2>Complete library</h2><p class="help">Movies, shows and music in your configured library folders, including media added before ShelfRip. Refresh after changing files or library settings.</p>
+    <form id="libraryFilters" class="row" style="flex-wrap:wrap;gap:12px">
+      <label>Search <input id="librarySearch" type="search" maxlength="200" placeholder="Title, artist or provider ID"></label>
+      <label>Media <select id="libraryKind"><option value="">All media</option><option value="movie">Movies</option><option value="tv">Shows</option><option value="music">Music albums</option></select></label>
+      <button type="submit">Search</button><button type="button" id="libraryRefresh">Refresh library</button></form>
+    <p id="libraryStatus" role="status"></p><div id="librarySources"></div><div id="libraryItems"></div>
+    <div id="libraryPages" class="row" style="margin-top:12px;gap:12px"></div></section>`;
+  $('#libraryFilters', el).onsubmit = e => { e.preventDefault(); libraryOffset = 0; loadLibrary(false); };
+  $('#libraryKind', el).onchange = () => { libraryOffset = 0; loadLibrary(false); };
+  $('#libraryRefresh', el).onclick = () => { libraryOffset = 0; loadLibrary(true); };
+}
+function libraryItemMarkup(i){
+  const kinds = {movie:'Movie',tv:'Show',music:'Album'};
+  const seasons = (i.seasons || []).map(s => s === 0 ? 'Specials' : `Season ${s}`).join(', ');
+  return `<details class="card library-item" data-library-id="${esc(i.id)}" style="padding:14px;overflow-wrap:anywhere">
+    <summary><b>${esc(i.title)}${i.year ? ` (${esc(i.year)})` : ''}</b> · ${kinds[i.kind] || 'Media'}${i.artist ? ` · ${esc(i.artist)}` : ''}
+      <span style="color:var(--muted)"> · ${i.files} file${i.files === 1 ? '' : 's'} · ${i.copies.length} location${i.copies.length === 1 ? '' : 's'}</span></summary>
+    ${seasons ? `<p>${esc(seasons)}</p>` : ''}
+    ${i.copies.map(c => `<p class="help">${esc(c.library)}${c.format ? ` · ${esc(c.format)}` : ''}<br>${esc(c.folder)}</p>`).join('')}
+    <div class="library-files"></div></details>`;
+}
+function libraryFilesMarkup(r){
+  return r.files.map(f => `<div style="border-top:1px solid var(--line);padding:10px 0;overflow-wrap:anywhere">
+    ${f.season !== undefined ? `<b>${f.season === 0 ? 'Specials' : `Season ${f.season}`} · Episode ${f.episode}${f.episode_end > f.episode ? `–${f.episode_end}` : ''}</b><br>` : ''}
+    ${esc(f.name)}<div class="help">${esc(f.library)}${f.format ? ` · ${esc(f.format)}` : ''} · ${(f.bytes / 1024 ** 2).toFixed(1)} MB<br>${esc(f.path)}</div></div>`).join('');
+}
+async function loadLibraryFiles(card, offset = 0){
+  const el = $('.library-files', card);
+  el.textContent = 'Loading files…';
+  try {
+    const r = await api('/api/library?id=' + encodeURIComponent(card.dataset.libraryId) + '&file_offset=' + offset);
+    el.innerHTML = libraryFilesMarkup(r) + `<div class="row" style="gap:12px"><button data-prev ${offset ? '' : 'disabled'}>Previous files</button>
+      <span>${offset + 1}–${Math.min(offset + 100, r.file_total)} of ${r.file_total}</span><button data-next ${offset + 100 < r.file_total ? '' : 'disabled'}>Next files</button></div>`;
+    $('[data-prev]', el).onclick = () => loadLibraryFiles(card, Math.max(0, offset - 100));
+    $('[data-next]', el).onclick = () => loadLibraryFiles(card, offset + 100);
+  } catch(e){ el.textContent = e.message; }
+}
+async function loadLibrary(refresh){
+  clearTimeout(libraryTimer);
+  initLibraryBrowser();
+  const request = ++libraryRequest, el = $('#existingLibraryBox');
+  if (!el) return;
+  const params = new URLSearchParams({q:$('#librarySearch', el).value, kind:$('#libraryKind', el).value, offset:libraryOffset});
+  try {
+    if (refresh) await api('/api/library', {});
+    let r = await api('/api/library?' + params);
+    if (request !== libraryRequest) return;
+    if (r.state === 'none'){ await api('/api/library', {}); return loadLibrary(false); }
+    if (libraryOffset && libraryOffset >= r.total){ libraryOffset = 0; return loadLibrary(false); }
+    $('#libraryRefresh', el).disabled = r.state === 'running';
+    $('#libraryStatus', el).textContent = `${r.counts.movie} movies · ${r.counts.tv} shows · ${r.counts.music} albums` +
+      (r.state === 'running' ? ' · Refreshing…' : r.built ? ` · Updated ${r.built}` : '') + (r.error ? ` · Refresh failed: ${r.error}` : '');
+    $('#librarySources', el).innerHTML = r.sources.length ? `<details><summary>Library folders (${r.sources.length})${r.sources.some(s => s.errors.length) ? ' · Some folders could not be fully read' : ''}</summary>${r.sources.map(s => `<p style="overflow-wrap:anywhere">${esc(s.library)} · ${esc(s.path)} · ${s.files} files${s.errors.map(e => `<br><span class="err">${esc(e)}</span>`).join('')}</p>`).join('')}</details>` : '<p class="help">Choose library folders in Settings to include existing media.</p>';
+    $('#libraryItems', el).innerHTML = r.items.map(libraryItemMarkup).join('') || '<p>No matching media found.</p>';
+    el.querySelectorAll('[data-library-id]').forEach(card => card.ontoggle = () => { if (card.open && !$('.library-files', card).textContent) loadLibraryFiles(card); });
+    $('#libraryPages', el).innerHTML = `<button data-prev ${libraryOffset ? '' : 'disabled'}>Previous titles</button><span>${r.total ? libraryOffset + 1 : 0}–${Math.min(libraryOffset + 40, r.total)} of ${r.total}</span><button data-next ${libraryOffset + 40 < r.total ? '' : 'disabled'}>Next titles</button>`;
+    const pages = $('#libraryPages', el);
+    $('[data-prev]', pages).onclick = () => { libraryOffset = Math.max(0, libraryOffset - 40); loadLibrary(false); };
+    $('[data-next]', pages).onclick = () => { libraryOffset += 40; loadLibrary(false); };
+    if (r.state === 'running' && TAB === 'library') libraryTimer = setTimeout(() => loadLibrary(false), 1500);
+  } catch(e){
+    if (request === libraryRequest){
+      $('#libraryStatus', el).textContent = 'Could not load library: ' + e.message;
+      $('#libraryRefresh', el).disabled = false;
+    }
+  }
+}
+
 async function loadReport(start){
   clearTimeout(reportTimer);
   if (!$("#reportBox")) renderShelf();
   const el = $("#reportBox");
   const r = start ? await api("/api/report", {}) : await api("/api/report");
+  if (start) loadLibrary(false);
   const head = `<div class="toolbar"><h2>Library report</h2>
-      <span style="color:var(--muted)">${r.state === "done" ? `Built ${esc(r.built)} · ${r.counts.movies} movies, ${r.counts.shows} shows` : r.state === "running" ? esc(r.step || "Working…") : "Episode gaps, titles in several formats, and anything Plex hasn't matched right."}</span>
+      <span style="color:var(--muted)">${r.state === "done" ? `Built ${esc(r.built)} · ${r.counts.movies} movies, ${r.counts.shows} shows` : r.state === "running" ? esc(r.step || "Working…") : "Episode gaps, titles in several formats, and available media-server checks."}</span>
       <span style="flex:1"></span><button class="primary" id="mkrep" ${r.state === "running" ? "disabled" : ""}>${r.state === "done" ? "Rebuild" : "Build report"}</button></div>`;
   let body = "";
   if (r.state === "error") body = `<div class="warn">${esc(r.error)}</div>`;
@@ -1860,14 +1974,16 @@ async function loadReport(start){
     const sec = (title, rows) => `<section class="card"><div class="card-head"><span class="title">${title}</span></div><div class="tablewrap"><table>${rows || `<tr><td style="color:var(--muted)">Nothing found.</td></tr>`}</table></div></section>`;
     const rng = a => { const out = []; let i = 0; while (i < a.length){ let j = i; while (j+1 < a.length && a[j+1] === a[j]+1) j++; out.push(i === j ? `e${pad(a[i])}` : `e${pad(a[i])}–e${pad(a[j])}`); i = j+1; } return out.join(", "); };
     const tv = r.tv.map(sh => sh.seasons.map(se => `<tr><td>${esc(sh.title)}${sh.year ? ` (${esc(sh.year)})` : ""}</td><td>${se.season === 0 ? "Specials" : "Season " + se.season}</td>
-        <td>${se.missing === null ? `<span class="err">whole season missing</span> (${se.total} episodes on TMDB)` : se.missing && se.missing.length ? `<span class="err">missing ${esc(rng(se.missing))}</span>` : ""}
+        <td>${se.missing === null ? `<span class="err">whole season missing</span> (${se.total} aired episodes on TMDB)` : se.missing && se.missing.length ? `<span class="err">missing ${esc(rng(se.missing))}</span>` : ""}
         ${se.multi.length ? `<div style="color:var(--muted)">in more than one format: ${esc(rng(se.multi))}</div>` : ""}</td>
-        <td style="color:var(--muted)">${se.have}${se.total ? " of " + se.total : ""} · ${esc(sh.formats.join(", "))}</td></tr>`).join("")).join("");
+        <td style="color:var(--muted)">${se.have}${se.total ? " of " + se.total : ""} · ${esc(sh.formats.join(", "))}</td></tr>`).join("") + (sh.notes || []).map(note => `<tr><td>${esc(sh.title)}${sh.year ? ` (${esc(sh.year)})` : ""}</td><td colspan="3" class="warn">${esc(note)}</td></tr>`).join("")).join("");
     const dup = r.dup_movies.map(m => `<tr><td>${esc(m.title)}${m.year ? ` (${esc(m.year)})` : ""}</td><td style="color:var(--muted)">${esc(m.formats.join(", "))}</td></tr>`).join("");
     const px = r.plex || {};
     const pr = px.off ? `<tr><td style="color:var(--muted)">Add your Plex address and token in Settings to include this.</td></tr>` : px.error ? `<tr><td class="err">${esc(px.error)}</td></tr>` :
       [...(px.movies||[]), ...(px.shows||[])].map(x => `<tr><td>${esc(x.title)}${x.year ? ` (${x.year})` : ""}</td><td style="color:var(--muted)">${esc(x.section)} · ${esc(x.folder)}</td><td class="err">${esc(x.problem)}</td></tr>`).join("");
-    body = sec("TV: missing episodes", tv) + sec("Movies in more than one format", dup) + sec("Plex: not matched, or matched to the wrong title", pr);
+    body = sec("TV: missing episodes", tv) + sec("Movies in more than one format", dup) + (px.unsupported
+      ? sec(`${esc(px.server_name)}: matching checks`, `<tr><td>Matching checks are not available for ${esc(px.server_name)} yet. The library report above reads your media folders directly.</td></tr>`)
+      : sec("Plex: not matched, or matched to the wrong title", pr));
   }
   el.innerHTML = head + body;
   $("#mkrep", el).onclick = () => loadReport(true);
@@ -2437,7 +2553,7 @@ async function saveOne(i){
     if (["output_root","plex_library_root","media_server","provider_ids_in_names","format_folders","movies_folder","tv_folder","multiple_libraries"].includes(k)) load(false);
     if (k === "job_total_discs") loadProgress(false);
     if (k === "sounds"){ SOUND = v; if (v) chime("file"); }
-    if (k === "share_discs") SHARING = v;
+    if (k === "share_discs") { SHARING = v; if (PROG) PROG.sharing = v; }
   } catch(e){ if (mark){ mark.textContent = e.message; mark.className = "saved on err"; } }
 }
 async function loadSettings(){
