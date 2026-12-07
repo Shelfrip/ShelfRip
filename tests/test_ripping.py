@@ -11,6 +11,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -129,9 +130,11 @@ class Messages(unittest.TestCase):
         self.assertEqual(s["subtitles"], ["French"])
 
     def test_folder_errors_name_the_folder(self):
-        msg = paths.folder_problem(Path("D:/Videos/Ripped"), PermissionError(13, "Access is denied"), "the rip folder")
-        self.assertIn("D:", msg)
-        self.assertIn("Controlled folder access", msg)
+        for platform, advice in (("win32", "Controlled folder access"), ("darwin", "Files and Folders")):
+            with self.subTest(platform=platform), mock.patch.object(sys, "platform", platform):
+                msg = paths.folder_problem(Path("D:/Videos/Ripped"), PermissionError(13, "Access is denied"), "the rip folder")
+                self.assertIn("D:", msg)
+                self.assertIn(advice, msg)
         msg = paths.folder_problem(Path("Q:/Rips"), FileNotFoundError(2, "nope"), "the rip folder")
         self.assertIn("doesn't exist", msg)
 
@@ -199,9 +202,11 @@ class DriveTrouble(unittest.TestCase):
         cli = fake_makemkvcon(["DRV:0,0,999,0,\"\",\"\",\"\""])
         slow = Path(cli).read_text().replace("print(line, flush=True)", "print(line, flush=True)\nimport time; time.sleep(30)")
         Path(cli).write_text(slow)
-        t0 = time.time()
-        rip_all.run_makemkv({"makemkvcon_path": cli}, ["info", "disc:9999"], timeout=1)
-        self.assertLess(time.time() - t0, 10)
+        for platform in ("linux", "darwin"):
+            with self.subTest(platform=platform), mock.patch.object(sys, "platform", platform):
+                t0 = time.time()
+                rip_all.run_makemkv({"makemkvcon_path": cli}, ["info", "disc:9999"], timeout=1)
+                self.assertLess(time.time() - t0, 10)
 
     def test_stale_locks_are_cleared(self):
         old, new = rip_all.lock_path(self.cfg, "G:"), rip_all.lock_path(self.cfg, "F:")

@@ -349,8 +349,8 @@ def run_makemkv(cfg: dict, args: list[str], logfile: Path | None = None,
     )
     end_with_us(proc)
     if timeout:  # e.g. listing the drives: don't wait forever on a drive that's stuck on a bad disc
-        # Linux owns the rip through a supervisor: let it stop the whole process group.
-        stop = proc.terminate if sys.platform.startswith("linux") else proc.kill
+        # POSIX owns the rip through a supervisor: let it stop the whole process group.
+        stop = proc.terminate if sys.platform.startswith("linux") or sys.platform == "darwin" else proc.kill
         killer = threading.Timer(timeout, lambda: proc.poll() is None and stop())
         killer.daemon = True
         killer.start()

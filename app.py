@@ -32,6 +32,7 @@ import time
 import urllib.parse
 import urllib.request
 from http.server import ThreadingHTTPServer
+from socketserver import TCPServer
 
 import desktop
 import health
@@ -1666,7 +1667,10 @@ class Server(ThreadingHTTPServer):
     def server_bind(self):
         if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-        super().server_bind()
+        # HTTPServer resolves the bound address through getfqdn, which can stall
+        # startup when the machine's DNS is unavailable. This is a loopback server.
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
 
 def _is_shelfrip(port: int) -> bool:
