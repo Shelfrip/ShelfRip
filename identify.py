@@ -68,6 +68,7 @@ DEFAULTS = {
     "handbrake_keep_tracks": True,  # every audio and subtitle track, not just the ones the preset picks
     # Put each format in its own folder (Movies\Blu-Ray\Title ...)? Off: Movies\Title ...
     "format_folders": False,
+    "provider_ids_in_names": True,
     # DVDCompare has no API; looking extras up there means reading its web pages. Off unless you turn it on.
     "use_dvdcompare": False,
     # The shared Shelfrip disc database (community.py): look discs up there, and share what you file.
@@ -524,6 +525,47 @@ def retarget_library(plan: dict, cfg: dict, root: str) -> str:
     return ""
 
 
+def nfo_tmdb_id(path: Path) -> str:
+    """Use an existing NFO's confirmed ID when the folder has no provider tag."""
+    import xml.etree.ElementTree as ET
+    try:
+        if path.stat().st_size > 1024 * 1024:
+            return ""
+        data = path.read_bytes()
+        if b"<!DOCTYPE" in data.upper() or b"<!ENTITY" in data.upper():
+            return ""
+        root = ET.fromstring(data)
+        values = [x.text for x in root.findall("uniqueid") if x.get("type", "").lower() == "tmdb"]
+        values += [root.findtext("tmdbid")]
+        return next((v.strip() for v in values if v and v.strip().isdigit()), "")
+    except (OSError, ET.ParseError):
+        return ""
+
+
+def reuse_library_folder(generated: str, title: str, year: str, tid: str,
+                        entries: list[dict], cfg: dict, warnings: list[str]) -> str:
+    """Reuse an unambiguous folder in the chosen format; never merge conflicting IDs."""
+    parent = generated.rsplit("\\", 1)[0]
+    fmt = parent.rsplit("\\", 1)[-1] if cfg.get("format_folders") else ""
+    candidates = [e for e in entries if e.get("format_folder", "").casefold() == fmt.casefold()]
+    by_id = [e for e in candidates if tid and e.get("id_src") == "tmdb" and str(e.get("id")) == str(tid)]
+    by_name = [e for e in candidates if norm(e["title"]) == norm(title) and str(e.get("year", "")) == str(year)
+               and not e.get("id")]
+    matches = by_id or by_name
+    if len(matches) == 1:
+        return parent + "\\" + matches[0]["folder_name"]
+    leaf = generated.rsplit("\\", 1)[-1]
+    conflicts = [e for e in candidates if e["folder_name"].casefold() == leaf.casefold()]
+    if conflicts and tid:
+        suffix = naming.id_tag({**cfg, "provider_ids_in_names": True}, tid) or f"[tmdbid-{tid}]"
+        alternate = parent + "\\" + fs_safe(f"{title} ({year})" if year else title) + " " + suffix
+        warnings.append("The plain folder name is already used or ambiguous. A provider ID was kept to separate this title; check the Folder field before filing.")
+        return alternate
+    if len(matches) > 1:
+        warnings.append("More than one existing folder matches this title. Check the Folder field before filing.")
+    return generated
+
+
 def index_library(root: Path, cfg: dict) -> dict:
     """The movies and shows already in the library (title, year, TMDB id, folder), used to
     spot copies you already have and to number episodes after the ones already there."""
@@ -550,10 +592,14 @@ def index_library(root: Path, cfg: dict) -> dict:
             m = TAG_RE.match(item.name)
             if not m:
                 continue
+            provider, provider_id = m.group("src") or m.group("src2") or "", m.group("id") or m.group("id2") or ""
+            if not provider_id:
+                provider_id = nfo_tmdb_id(item / ("tvshow.nfo" if kind == "shows" else "movie.nfo"))
+                provider = "tmdb" if provider_id else ""
             lib[kind].append({
                 "folder": item, "folder_name": item.name, "format_folder": fmt_dir,
                 "title": m.group("title"), "year": m.group("year") or "",
-                "id_src": m.group("src") or m.group("src2") or "", "id": m.group("id") or m.group("id2") or "",
+                "id_src": provider, "id": provider_id,
                 "norm": norm(m.group("title")),
             })
     return lib
@@ -1136,6 +1182,7 @@ def plan_movie(folder: Path, disc: dict, titles: list[dict], label_info: dict,
     tag = (" " + naming.id_tag(cfg, tid)) if naming.id_tag(cfg, tid) else ""
     top = library_dirs(cfg)["movies"]
     movie_dir = (f"{top}\\{fmt_folder}\\" if cfg.get("format_folders") else f"{top}\\") + f"{base_name}{tag}"
+    movie_dir = reuse_library_folder(movie_dir, title, year, tid, lib["movies"], cfg, warnings)
     for m in lib["movies"]:
         if tid and m["id"] == tid:
             warnings.append("Already in library: " + "\\".join(x for x in (m["format_folder"], m["folder_name"]) if x))
@@ -1247,6 +1294,7 @@ def plan_tv(folder: Path, rip_root: Path, disc: dict, titles: list[dict], label_
     fmt_folder = cfg["tv_format_folders"][disc_format(disc)]
     top = library_dirs(cfg)["tv"]
     show_dir = (f"{top}\\{fmt_folder}\\" if cfg.get("format_folders") else f"{top}\\") + show_dir_name
+    show_dir = reuse_library_folder(show_dir, title, year, tid, lib["shows"], cfg, warnings)
     season_dir = f"{show_dir}\\Season {season}"
     file_prefix = fs_safe(f"{title} ({year})" if year else title)
     show_key = tid or norm(title)

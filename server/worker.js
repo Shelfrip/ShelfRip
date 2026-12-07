@@ -41,7 +41,7 @@ const PER_IP_FEEDBACK = 40;
 const PER_IP_TMDB = 3000;       // TMDB calls a day that miss the cache (a disc takes about 5 to 40)
 const TMDB_CACHE_SECONDS = 86400;
 // The TMDB calls the app makes (identify, crosscheck, subcheck, health): nothing else is passed on.
-const TMDB_PATHS = /^\/(?:search\/(?:movie|tv)|configuration|movie\/\d{1,9}(?:\/(?:credits|external_ids))?|tv\/\d{1,9}(?:\/(?:external_ids|aggregate_credits|season\/\d{1,4}))?)$/;
+const TMDB_PATHS = /^\/(?:search\/(?:movie|tv)|configuration|movie\/\d{1,9}(?:\/(?:credits|external_ids))?|tv\/\d{1,9}(?:\/(?:images|external_ids|aggregate_credits|season\/\d{1,4}))?)$/;
 const TMDB_PARAMS = new Set(["query", "year", "primary_release_year", "first_air_date_year", "include_adult", "language", "page"]);
 const CONFIRM = 2;              // weighted votes that must agree before an answer counts as confirmed
 const ACCEPTED_WEIGHT = 0.5;    // a title filed exactly as our answer showed it (1 for anything else)

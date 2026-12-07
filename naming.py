@@ -40,8 +40,8 @@ def server_name(cfg: dict) -> str:
 
 
 def id_tag(cfg: dict, tid: str, src: str = "tmdb") -> str:
-    """The id tag for a library folder or file name, or '' (no id, or Kodi)."""
-    if not tid:
+    """The ID tag for generated names, or empty when disabled, unknown, or using Kodi."""
+    if not tid or not cfg.get("provider_ids_in_names", True):
         return ""
     s = server(cfg)
     if s == "plex":
@@ -103,7 +103,7 @@ def episode_code(cfg: dict, name: str) -> str:
 def page_info(cfg: dict) -> dict:
     """What the review page needs to build names the same way."""
     return {"server": server(cfg), "server_name": server_name(cfg), "extras_suffix": extras_suffixed(cfg),
-            "episodes_upper": episodes_upper(cfg), **_handbrake_info(cfg)}
+            "episodes_upper": episodes_upper(cfg), "provider_ids_in_names": bool(cfg.get("provider_ids_in_names", True)), **_handbrake_info(cfg)}
 
 
 def _handbrake_info(cfg: dict) -> dict:

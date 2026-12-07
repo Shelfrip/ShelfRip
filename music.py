@@ -407,7 +407,10 @@ def rip_cd(cfg: dict, drive: dict) -> dict:
     if failed and not cancelled and not tool_error:
         rip_all.note_damaged(cfg, label, out_dir, 0, failed, [f"track {k}" for k in range(1, n + 1) if k not in good])
     if cfg.get("eject_when_done", False) and not cancelled:
-        rip_all.eject(device)
+        try:
+            rip_all.eject(device)
+        except (OSError, subprocess.SubprocessError) as exc:
+            rip_all.log(f"{device} couldn't eject after ripping: {exc}")
     for cb in rip_all.ON_DONE:
         try:
             cb(disc, out_dir)

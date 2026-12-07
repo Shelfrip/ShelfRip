@@ -9,7 +9,7 @@ import tarfile
 
 MODULES = ("app review identify rip_all split music plex extras discdb catalog crosscheck naming paths "
            "community desktop progress health tidy dupes trouble importer ripfiles subcheck epmatch refsubs "
-           "handbrake processes background linux_support linux_tray linux_keyring linux_window linux_install linux_update "
+           "handbrake processes background supporting linux_support linux_tray linux_keyring linux_window linux_install linux_update "
            "macos_desktop macos_keyring macos_native macos_support").split()
 
 

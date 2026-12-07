@@ -4,6 +4,9 @@ contact_links:
   - name: Ask a question or share your setup
     url: https://github.com/Shelfrip/ShelfRip/discussions
     about: How-to questions, ideas you want to talk through, and screenshots of your shelf.
+  - name: Chat on the Shelfrip Discord
+    url: https://discord.gg/NZYd8VJkgP
+    about: Quick questions, testing and news. Bugs still belong in an issue here.
   - name: MakeMKV says its key has expired
     url: https://forum.makemkv.com/forum/viewtopic.php?t=1053
     about: Copy the current beta key into MakeMKV under Help > Register. That's MakeMKV, not Shelfrip.

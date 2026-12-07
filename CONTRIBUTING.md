@@ -13,6 +13,8 @@ Thanks for wanting to help. You don't need to write code to make Shelfrip better
 - **Send feedback.** The **Feedback** button at the top of the Shelfrip window needs no account.
 - **Add your discs to [TheDiscDB](https://thediscdb.com/).** Shelfrip uses it to name extras, so
   every disc added there helps every Shelfrip user too.
+- **Hang out on the [Discord](https://discord.gg/NZYd8VJkgP).** Answer someone's setup question, or share results when a
+  test build goes out in #testing.
 - **Tell someone.** A post in your Plex, Jellyfin or disc-collecting community helps more than you'd think.
 
 ## Writing code

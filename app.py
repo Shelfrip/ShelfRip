@@ -44,6 +44,7 @@ import naming
 import paths
 import review
 import rip_all
+import supporting
 
 JOB_DEFAULTS = {"auto_file": True, "auto_file_minutes": 15, "audio_language": "eng", "subtitle_language": "",
                 "forced_subtitles": True, "retry_failed_titles": True, "job_total_discs": 0,
@@ -51,7 +52,8 @@ JOB_DEFAULTS = {"auto_file": True, "auto_file_minutes": 15, "audio_language": "e
                 "skip_clutter": True, "skip_duplicate_features": False, "choose_titles": False,
                 "offer_error_reports": True, "subtitle_check": False, "reference_subtitles": False,
                 "reference_subtitles_per_disc": 10}
-SECRETS = ("tmdb_api_key", "omdb_api_key", "plex_token", "opensubtitles_password", "opensubtitles_api_key")
+SECRETS = ("tmdb_api_key", "omdb_api_key", "plex_token", "opensubtitles_password", "opensubtitles_api_key",
+           "fanart_api_key", "brrr_notify_url")
 SETTINGS = [  # (key, label, kind)
     ("output_root", "Rip folder (where discs are ripped to before review)", "text"),
     ("plex_library_root", "Media library folder (holds your Movies and TV Shows folders)", "text"),
@@ -61,6 +63,7 @@ SETTINGS = [  # (key, label, kind)
     ("libraries", "Other libraries", "libraries"),
     ("music_library_root", "Music folder (empty = the music folder in the media library, else Music)", "text"),
     ("media_server", "Media server (decides how files are named)", "select"),
+    ("provider_ids_in_names", "Include provider IDs in new folder and file names", "bool"),
     ("extras_style", "How special features are filed", "select"),
     ("episode_style", "How episode numbers are written in file names", "select"),
     ("handbrake_enabled", "Re-encode with HandBrake while filing (off = filed exactly as ripped)", "bool"),
@@ -87,8 +90,9 @@ SETTINGS = [  # (key, label, kind)
     ("eject_after_filing", "Eject each disc once you've filed (or discarded) it", "bool"),
     ("eject_when_done", "Eject each disc as soon as its rip finishes instead", "bool"),
     ("check_plex_before_rip", "Don't rip discs your library already has in the same or better quality", "bool"),
-    ("notifications", "Desktop notifications when a rip finishes", "bool"),
+    ("notifications", "Desktop and phone notifications", "bool"),
     ("phone_notify_url", "Phone alerts: ntfy.sh topic address (optional, e.g. https://ntfy.sh/your-topic)", "text"),
+    ("brrr_notify_url", "brrr webhook (optional)", "secret"),
     ("auto_rip", "Turn auto-rip on when the app opens", "bool"),
     ("auto_file", "File discs automatically when everything matched with confidence", "bool"),
     ("auto_file_minutes", "…after waiting this many minutes (so you can step in)", "number"),
@@ -124,12 +128,26 @@ CHOICES = {"media_server": [{"value": k, "label": v} for k, v in naming.SERVERS.
                                {"value": "all", "label": "Everything, special features too"}],
            "episode_style": [{"value": "lower", "label": "s01e02 (as in Plex's guide)"},
                              {"value": "upper", "label": "S01E02"}]}
+SETTINGS += [(key, label, "bool") for key, label in supporting.OPTIONS.items()]
+SETTINGS += [("support_language", "Metadata and artwork language (e.g. en, ja)", "text"),
+             ("support_subtitle_language", "Subtitle language (e.g. eng, jpn)", "text"),
+             ("fanart_api_key", "fanart.tv API key (optional, for additional artwork)", "secret")]
+JOB_DEFAULTS.update({key: False for key in supporting.OPTIONS})
+JOB_DEFAULTS.update(support_language="en", support_subtitle_language="")
 
 
 # --------------------------------------------------------------------------- alerts
 
+def _brrr_url(value: str) -> str:
+    """Accept only a shared or device webhook copied from the brrr app."""
+    url = value.strip()
+    if not re.fullmatch(r"https://api\.brrr\.now/v1/[A-Za-z0-9_-]+", url) or url.endswith("/send"):
+        raise ValueError("Paste the full webhook from the brrr app: https://api.brrr.now/v1/your-secret")
+    return url
+
+
 def notify(title: str, text: str) -> None:
-    """A Windows notification (and, if set, a phone push via ntfy.sh or similar). Never blocks."""
+    """A desktop notification and optional ntfy/brrr pushes. Delivery runs in the background."""
     cfg = _read_config()
     if not cfg.get("notifications", True):
         return
@@ -163,6 +181,15 @@ def notify(title: str, text: str) -> None:
                 urllib.request.urlopen(req, timeout=15).close()
             except Exception:
                 pass
+        brrr = cfg.get("brrr_notify_url") or ""
+        if brrr:
+            try:
+                req = urllib.request.Request(_brrr_url(brrr), method="POST",
+                                             data=json.dumps({"title": title, "message": text}).encode("utf-8"),
+                                             headers={"Content-Type": "application/json"})
+                urllib.request.urlopen(req, timeout=15).close()
+            except Exception:
+                pass  # delivery is best effort; never log the secret webhook
     threading.Thread(target=run, daemon=True).start()
 
 
@@ -307,10 +334,12 @@ class Ripper:
         self.cfg: dict | None = None
         self.error = ""
         self.drives: list[dict] = []
+        self.recent_ejects: dict[str, tuple[str, float]] = {}
         self.busy: set[str] = set()
         self.finished: dict[str, str] = {}
         self.wake = threading.Event()
         self.rip_once = False
+        self.rip_request: dict = {}
         self.force: set[str] = set()
         self.held: dict[str, str] = {}   # device -> label held back because Plex has it
         self.match: dict[str, dict] = {}  # device -> what its disc was recognised as before ripping
@@ -322,11 +351,42 @@ class Ripper:
         self._told_folder = ""
         self._locks_checked = False
         self.beat = time.time()
+        rip_all.ON_EJECT.append(self.after_eject)
         rip_all.ON_DONE.append(self.after_rip)
         rip_all.ON_LOW_SPACE.append(lambda why: notify("Rip folder is full", why))
         rip_all.ON_CHOOSE.append(lambda dev, label: notify(f"{dev}: choose the titles", f"{label} is read. Tick the titles to rip on its drive card, then press Rip."))
         rip_all.ON_ERROR.append(lambda dev, label, err: trouble.record("Rip failed", label, err, f"drive {dev}", with_trace=True))
         threading.Thread(target=self.loop, daemon=True).start()
+
+    def after_eject(self, device: str) -> None:
+        """Discard the old media snapshot as soon as eject succeeds, then verify it."""
+        drive = next((d for d in self.drives if d["device"] == device), None)
+        if drive:
+            self.recent_ejects[device] = (drive.get("disc_label", ""), time.monotonic())
+        self.drives = self.after_eject_scan(self.drives)
+        self.finished.pop(device, None)
+        self.held.pop(device, None)
+        self.match.pop(device, None)
+        rip_all.STATUS.pop(device, None)
+        self.wake.set()
+
+    def after_eject_scan(self, drives: list[dict]) -> list[dict]:
+        """Ignore a brief stale OS snapshot; a new label or timeout restores discovery."""
+        result = []
+        present = {d["device"] for d in drives}
+        for device in list(self.recent_ejects):
+            if device not in present:
+                self.recent_ejects.pop(device, None)
+        for d in drives:
+            recent = self.recent_ejects.get(d["device"])
+            if recent:
+                label, at = recent
+                if time.monotonic() - at < 5 and d.get("disc_label") in (label, ""):
+                    d = {**d, "loaded": False, "disc_label": "", "audio": False}
+                else:
+                    self.recent_ejects.pop(d["device"], None)
+            result.append(d)
+        return result
 
     def load(self) -> None:
         """Re-read settings each loop, so changes in Settings apply without a restart. A setup problem
@@ -351,11 +411,17 @@ class Ripper:
                 self.wake.clear()
                 continue
             self.load()
+            if self.error and self.rip_request.get("state") == "pending":
+                self.rip_request = {"state": "failed", "message": self.error}
+                self.rip_once = False
             if self.cfg:
                 try:
                     paths.make_folder(self.cfg["output_root"], "the rip folder")
                 except OSError as exc:
                     self.error = str(exc)
+                    if self.rip_request.get("state") == "pending":
+                        self.rip_request = {"state": "failed", "message": self.error}
+                        self.rip_once = False
                     if self._told_folder != self.error:  # once per problem, not every few seconds
                         self._told_folder = self.error
                         rip_all.log(self.error)
@@ -378,7 +444,7 @@ class Ripper:
                     for d in drives:
                         d["locked_elsewhere"] = (d["device"] not in self.busy and d["loaded"]
                                                  and rip_all.drive_locked(self.cfg, d["device"]))
-                    self.drives = drives
+                    self.drives = self.after_eject_scan(drives)
                     try:
                         for t in review.auto_file_tick(log=rip_all.log):
                             notify("Filed automatically", f"{t} matched with confidence and is being filed into your library.")
@@ -417,15 +483,21 @@ class Ripper:
                         rip_all.log(f"weekly recap failed: {exc}")
                     with review.LOCK:  # update admission and new rip workers share one gate
                         if not review.UPDATING and (self.auto or self.rip_once):
+                            requested = self.rip_once
                             self.rip_once = False
+                            outcomes = [] if requested else None
                             force, self.force = self.force, set()
                             rip_all.rip_loaded(self.cfg, self.busy, self.finished, notify_locked=False,
-                                               force=force, skip=self.check_first)
+                                               force=force, skip=self.check_first, outcomes=outcomes)
+                            if requested:
+                                self.rip_request = {"state": "done", "outcomes": outcomes}
                 except Exception as exc:
+                    if self.rip_request.get("state") == "pending":
+                        self.rip_request = {"state": "failed", "message": str(exc)}
                     self.error = f"Couldn't check the drives: {exc}"
                     trouble.record("Couldn't check the drives", "", str(exc), with_trace=True)
             poll = int((self.cfg or {}).get("watch_poll_seconds") or 15)
-            self.wake.wait(max(5, poll))
+            self.wake.wait(1 if self.recent_ejects else max(5, poll))
             self.wake.clear()
 
     def check_first(self, d: dict) -> bool:
@@ -516,7 +588,7 @@ class Ripper:
             if not ripping and st.get("state") in ("scanning", "choosing", "ripping"):
                 st["state"] = "idle"
             if d.get("access_error") and not ripping:
-                st.update(state="error", message=d["access_error"])
+                st.update(state="error", message=d["access_error"], label=d["disc_label"])
             drives.append({"device": d["device"], "loaded": d["loaded"], "label": d["disc_label"],
                            "ripping": ripping, "elsewhere": d.get("locked_elsewhere", False),
                            "already": self.finished.get(d["device"]) == d["disc_label"] and not ripping,
@@ -565,7 +637,7 @@ class Ripper:
         if time.time() - _LEFT["t"] > 20:
             _LEFT.update(t=time.time(), n=len(health.leftovers()), gui=health.makemkv_window_open())
         offer = {**JOB_DEFAULTS, **_read_config()}.get("offer_error_reports", True)
-        return {"failures": trouble.pending() if offer else [], "leftover_makemkv": _LEFT["n"], "makemkv_open": _LEFT["gui"], "auto": self.auto, "error": self.error, "drives": drives, "stats": stats, "filing": filing, "waiting": waiting, "setup": setup, "active": active,
+        return {"rip_request": self.rip_request, "failures": trouble.pending() if offer else [], "leftover_makemkv": _LEFT["n"], "makemkv_open": _LEFT["gui"], "auto": self.auto, "error": self.error, "drives": drives, "stats": stats, "filing": filing, "waiting": waiting, "setup": setup, "active": active,
                 "log": list(rip_all.LOG_LINES)[-40:]}
 
 
@@ -633,6 +705,8 @@ def active_jobs() -> list[str]:
     running = sorted(RIPPER.busy) if RIPPER else []
     running += [k for k, j in review.JOBS.items() if j.get("state") == "running"]
     running += [k for k, j in importer.JOBS.items() if j.get("state") in ("running", "naming")]
+    if supporting.snapshot()["state"] == "running":
+        running.append("TV supporting files")
     return running
 
 
@@ -653,6 +727,7 @@ def _confirm_exit(ask: bool) -> bool:
 
 def stop_work() -> None:
     """Stop new work before closing supervised rippers and ongoing filing jobs."""
+    supporting.cancel_refresh()
     if RIPPER:
         RIPPER.stopping.set()
         RIPPER.auto = RIPPER.rip_once = False
@@ -1369,6 +1444,8 @@ def _save_settings(values: dict) -> None:
             continue
         if kind == "secret":
             if isinstance(v, str) and v.strip():  # empty = keep the current key
+                if key == "brrr_notify_url":
+                    v = _brrr_url(v)
                 raw[key] = v if key == "opensubtitles_password" else v.strip()
                 if key == "opensubtitles_password":
                     password_changed = True
@@ -1377,6 +1454,12 @@ def _save_settings(values: dict) -> None:
                 if key == "opensubtitles_password":
                     password_changed = True
             continue
+        if key == "support_language" and v and not re.fullmatch(r"[a-z]{2}(?:-[A-Z]{2})?", str(v).strip()):
+            raise ValueError("Use a metadata language such as en, ja or en-US.")
+        if key == "support_subtitle_language" and v:
+            import refsubs
+            if str(v).strip().lower() not in refsubs.LANG:
+                raise ValueError("Use a supported three-letter subtitle language, such as eng or jpn.")
         if kind == "libraries":
             v = _clean_libraries(v, str(values.get("plex_library_root", raw.get("plex_library_root")) or ""))
             raw[key] = v
@@ -1434,9 +1517,11 @@ class Handler(review.Handler):
                 return self.send(200, settings_view())
             if u.path == "/api/report":
                 return self.send(200, REPORT)
+            if u.path == "/api/supporting":
+                return self.send(200, supporting.snapshot())
             if u.path == "/api/version":
                 import platform
-                return self.send(200, {**UPDATE, "os": platform.platform(terse=True), "donate": paths.DONATE_URL})
+                return self.send(200, {**UPDATE, "os": platform.platform(terse=True), "donate": paths.DONATE_URL, "discord": paths.DISCORD_URL})
             if u.path == "/api/inbox":  # feedback and wrong-answer reports, on the copy that deployed the database
                 import community
                 if not community.admin_token():
@@ -1467,6 +1552,18 @@ class Handler(review.Handler):
         u = urllib.parse.urlparse(self.path)
         if review.UPDATING and u.path not in ("/api/open", "/api/quit"):
             return self.send(409, {"error": "An update is being installed. Try again after Shelfrip restarts."})
+        if u.path == "/api/supporting":
+            try:
+                body = self.body()
+                if body.get("cancel") is True:
+                    return self.send(200, supporting.cancel_refresh())
+                replace = body.get("replace", False)
+                if not isinstance(replace, bool):
+                    raise ValueError("Choose whether to replace existing supporting files.")
+                cfg = dict(review.CFG)
+                return self.send(200, supporting.start_refresh(cfg, identify.tmdb_for(cfg), replace))
+            except ValueError as exc:
+                return self.send(400, {"error": str(exc)})
         if u.path == "/api/open":
             body = self.body()
             fragment = body.get("fragment", "")
@@ -1612,6 +1709,9 @@ class Handler(review.Handler):
                     RIPPER.auto = act == "auto_on"
                     rip_all.log("Auto-rip on: insert discs any time" if RIPPER.auto else "Auto-rip off")
                 elif act == "rip_now":
+                    if RIPPER.error:
+                        return self.send(200, {**RIPPER.state(), "error": RIPPER.error})
+                    RIPPER.rip_request = {"state": "pending"}
                     RIPPER.rip_once = True
                 elif act == "cancel":
                     if not rip_all.cancel(str(b.get("device") or "")):

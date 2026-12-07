@@ -647,6 +647,9 @@ def safe_folder_name(label: str) -> str:
     return label or "UNKNOWN_DISC"
 
 
+ON_EJECT: list = []  # observers notified only after a successful eject command
+
+
 def eject(device: str) -> None:
     """Open the tray of a drive given as a Windows drive letter like "E:".
 
@@ -660,6 +663,8 @@ def eject(device: str) -> None:
     if sys.platform.startswith("linux"):
         import linux_support
         linux_support.eject(device)
+        for cb in ON_EJECT:
+            cb(device)
         return
     m = re.fullmatch(r"\s*([A-Za-z]):?\\?\s*", str(device or ""))
     if not m:
@@ -668,10 +673,12 @@ def eject(device: str) -> None:
     ps = (f"(New-Object -ComObject Shell.Application).Namespace(17)"
           f".ParseName('{m.group(1).upper()}:').InvokeVerb('Eject')")
     try:
-        subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, timeout=60,
+        subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, timeout=60, check=True,
                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except subprocess.TimeoutExpired:
-        log(f"{m.group(1).upper()}: the drive didn't answer the eject within a minute")
+        raise OSError(f"{m.group(1).upper()}: the drive didn't answer the eject within a minute") from None
+    for cb in ON_EJECT:
+        cb(device)
 
 
 def append_history(cfg: dict, row: dict) -> None:
@@ -1257,7 +1264,10 @@ def rip_disc(cfg: dict, drive: dict) -> dict:
     if not cancelled and not lost and (failed or disc["read_errors"]):  # a lost drive isn't a damaged disc
         note_damaged(cfg, label, out_dir, disc["read_errors"], failed, disc["damaged_files"], problem)
     if cfg.get("eject_when_done", True) and not cancelled:
-        eject(device)
+        try:
+            eject(device)
+        except (OSError, subprocess.SubprocessError) as exc:
+            log(f"{device} couldn't eject after ripping: {exc}")
     for cb in ON_DONE:
         try:
             cb(disc, out_dir)
@@ -1375,7 +1385,7 @@ def low_space(cfg: dict, d: dict) -> str:
 
 def rip_loaded(cfg: dict, busy: set[str], finished: dict[str, str],
                notify_locked: bool = True, force: set[str] | None = None,
-               skip=None) -> list[threading.Thread]:
+               skip=None, outcomes: list[dict] | None = None) -> list[threading.Thread]:
     """Start a rip on every loaded drive that isn't already busy.
 
     Drives being ripped by another window (fresh lock file) are left alone.
@@ -1384,20 +1394,29 @@ def rip_loaded(cfg: dict, busy: set[str], finished: dict[str, str],
     didn't eject isn't ripped twice. It's cleared once the drive is empty.
     """
     threads = []
+    def report(d, state, message):
+        if outcomes is not None:
+            outcomes.append({"device": d["device"], "label": d.get("disc_label", ""),
+                             "state": state, "message": message})
     for d in scan_drives(cfg):
         dev = d["device"]
         if not d["loaded"]:
             finished.pop(dev, None)
+            report(d, "skipped", "No disc loaded.")
             continue
         if d.get("access_error"):
             log(d["access_error"])
+            STATUS[dev] = {"label": d["disc_label"], "state": "error", "message": d["access_error"]}
+            report(d, "failed", d["access_error"])
             continue
         if dev in busy or finished.get(dev) == d["disc_label"]:
+            report(d, "skipped", "Already ripping." if dev in busy else "Already handled; use Rip again to retry.")
             continue
         forced = force is not None and dev in force
         checks = None if forced else skip
         if not forced and already_ripped(cfg, d["disc_label"]):  # still in the drive while you review it
             finished[dev] = d["disc_label"]
+            report(d, "skipped", "Already ripped; open Review or use Rip again.")
             continue
         short = low_space(cfg, d)
         if short:  # leave it in the drive; it's ripped once there's room again
@@ -1407,6 +1426,7 @@ def rip_loaded(cfg: dict, busy: set[str], finished: dict[str, str],
                 for cb in ON_LOW_SPACE:
                     cb(short)
             STATUS[dev] = {"label": d["disc_label"], "state": "low_space", "message": short}
+            report(d, "failed", short)
             continue
         if same_disc_elsewhere(cfg, d, busy):
             # a busy drive can briefly lose its letter and show up again as \\Device\\CdRom0:
@@ -1414,12 +1434,14 @@ def rip_loaded(cfg: dict, busy: set[str], finished: dict[str, str],
             if finished.get(dev) != d["disc_label"]:
                 log(f"{dev} [{d['disc_label']}] is the disc already being ripped in another drive, skipping.")
             finished[dev] = d["disc_label"]
+            report(d, "skipped", "This disc is already ripping in another drive.")
             continue
         lock = acquire_lock(cfg, d)
         if lock is None:
             if notify_locked:
                 log(f"{dev} [{d['disc_label']}] is already being ripped by another window, skipping.")
             finished[dev] = d["disc_label"]
+            report(d, "skipped", "Already ripping in another window.")
             continue
         busy.add(dev)
         finished[dev] = d["disc_label"]
@@ -1456,6 +1478,7 @@ def rip_loaded(cfg: dict, busy: set[str], finished: dict[str, str],
         t = threading.Thread(target=worker, daemon=True)
         t.start()
         threads.append(t)
+        report(d, "started", "Started checking the disc; follow its drive card for progress.")
     return threads
 
 

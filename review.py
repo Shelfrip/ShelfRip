@@ -1433,6 +1433,25 @@ def file_job(folder: Path, plan: dict) -> None:
             it["filed_to"] = str(dst)
             save_plan(folder, plan)  # progress, in case filing is interrupted
         _beat(job)  # last chance to stop: from here on it's only tidying up
+        if plan.get("kind") == "tv":
+            try:
+                import supporting
+                if supporting.enabled(CFG):
+                    videos = [Path(f) for it in moves if it.get("role") == "episode"
+                              for f in (it.get("filed_to") if isinstance(it.get("filed_to"), list)
+                                        else [it.get("filed_to")]) if f]
+                    show_root = identify.lib_path(root_of(plan), plan["library_dir"])
+                    writer = supporting.Writer(dict(CFG), TMDB, progress=lambda message: (
+                        job.update(current="Supporting files: " + message, beat=time.time())),
+                        cancelled=lambda: bool(job.get("stop")))
+                    plan["supporting_files"] = writer.run(show_root, plan.get("tmdb_id"), videos)
+                    counts = {state: sum(r["state"] == state for r in writer.results)
+                              for state in ("written", "kept", "unavailable", "failed")}
+                    _note(job, name, "Supporting files: " + ", ".join(f"{n} {state}" for state, n in counts.items()))
+            except Exception as exc:
+                if job.get("stop"):
+                    raise Stopped() from None
+                _note(job, name, f"Supporting files could not be completed ({type(exc).__name__}); media was filed.")
         flog(name, "every title is in the library; tidying up")
         plan["status"] = "filed"
         plan["filed_at"] = time.strftime("%Y-%m-%dT%H:%M:%S")
