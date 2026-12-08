@@ -4,6 +4,7 @@ Needs dbus-run-session, Xvfb/xauth, GTK3, Ayatana AppIndicator3, secret-tool,
 gnome-keyring and PyGObject (test harness only). Creates a private D-Bus session
 and temporary home; never reads or modifies the login session's keyring.
 """
+import http.client
 import json
 import os
 from pathlib import Path
@@ -189,7 +190,7 @@ if "--session" in sys.argv:
             def ready():
                 try:
                     return request("/api/version")["app"] == "Shelfrip"
-                except OSError:
+                except (OSError, http.client.HTTPException):  # e.g. cut off mid-reply while it quits
                     return False
             def windows():
                 return [line for line in subprocess.run(["wmctrl", "-lp"], capture_output=True, text=True, check=False).stdout.splitlines()
