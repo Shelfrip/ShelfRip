@@ -224,7 +224,8 @@ class DriveTrouble(unittest.TestCase):
             calls.append(args)
             return 1, 'MSG:5010,0,0,"Failed to open disc","Failed to open disc"\nTCOUNT:0'
         drive = {"index": 1, "loaded": True, "drive_name": "", "disc_label": "GILMORE_GIRLS_S1_US_D1", "device": "G:"}
-        with mock.patch.object(rip_all, "run_makemkv", fake), mock.patch.object(rip_all.time, "sleep", lambda s: None):
+        with mock.patch.object(rip_all, "run_makemkv", fake), mock.patch.object(rip_all.time, "sleep", lambda s: None), \
+                mock.patch.object(rip_all, "label_in_drive", lambda dev: "GILMORE_GIRLS_S1_US_D1"):  # not the real G:
             self.assertEqual(rip_all.rip_disc(self.cfg, drive), {})
         self.assertEqual([a[-2] for a in calls], ["info", "info"])  # scanned twice, never "mkv"
         st = rip_all.STATUS["G:"]
