@@ -8,7 +8,7 @@ import sys
 import tarfile
 
 MODULES = ("app web desktop_lifecycle updates diagnostics disc_lookup notifications rip_progress library_reports ripper settings setup_checks "
-           "review identify library_browser rip_all split music plex extras discdb catalog crosscheck naming paths "
+           "review identify library_browser anidb tvdb metadata_plan rip_all split music plex extras discdb catalog crosscheck naming paths "
            "community desktop progress health tidy dupes trouble importer ripfiles subcheck epmatch refsubs "
            "track_selection handbrake processes background supporting linux_support linux_tray linux_keyring linux_window linux_install linux_update "
            "macos_desktop macos_keyring macos_native macos_support").split()
@@ -17,7 +17,7 @@ MODULES = ("app web desktop_lifecycle updates diagnostics disc_lookup notificati
 def build(source: Path, output: Path) -> Path:
     version = re.search(r'^APP_VERSION = "([^"]+)"', (source / "paths.py").read_text(), re.M)[1]
     files = {name + ".py": (source / (name + ".py")).read_bytes() for name in MODULES}
-    for name in ("review.html", "README.md", "LICENSE.txt", "THIRD-PARTY-NOTICES.txt", "docs/linux.md"):
+    for name in ("review.html", "README.md", "LICENSE.txt", "THIRD-PARTY-NOTICES.txt", "docs/linux.md", "docs/anidb.md", "docs/tvdb.md"):
         if (source / name).is_file():
             files[name] = (source / name).read_bytes()
     manifest = {"version": version, "files": {n: hashlib.sha256(b).hexdigest() for n, b in sorted(files.items())}}

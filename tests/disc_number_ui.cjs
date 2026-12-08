@@ -2,7 +2,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('nod
 const html=fs.readFileSync(path.join(__dirname,'../review.html'),'utf8');
 new Function(html.match(/<script>([\s\S]*?)<\/script>/)[1]);
 const ctx={Number,Event,discs:[],LIBS:[],SERVER_NAME:'Jellyfin',
-  trackChoices:()=>'',poster:()=>'',pctOf:()=>0,stateText:()=>'',titleList:()=>'',choosing:()=>false,
+  tvdbPanel:()=>'',anidbPanel:()=>'',trackChoices:()=>'',poster:()=>'',pctOf:()=>0,stateText:()=>'',titleList:()=>'',choosing:()=>false,
   confChip:()=>'',xpOf:()=>0,epRange:()=> 'Season 1',filesOf:()=>0,autoLine:()=>'',subLine:()=>'',liveWarnings:()=>[]};
 vm.createContext(ctx);
 vm.runInContext(html.slice(html.indexOf('const esc ='),html.indexOf('const safe =')),ctx);

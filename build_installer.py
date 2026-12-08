@@ -31,14 +31,14 @@ HERE = Path(__file__).resolve().parent   # where the sources are read from (see 
 OUT = HERE / "installer"
 NAME = "Shelfrip"
 MODULES = ["app", "web", "desktop_lifecycle", "updates", "diagnostics", "disc_lookup", "notifications", "rip_progress", "library_reports", "ripper", "settings", "setup_checks",
-           "review", "identify", "library_browser", "rip_all", "split", "music", "plex", "extras", "discdb",
+           "review", "identify", "library_browser", "anidb", "tvdb", "metadata_plan", "rip_all", "split", "music", "plex", "extras", "discdb",
            "catalog", "crosscheck", "naming", "paths", "community", "desktop", "progress", "health", "tidy", "dupes", "trouble", "importer", "ripfiles",
            "subcheck", "epmatch", "refsubs", "handbrake", "processes", "background", "supporting",
            "track_selection", "linux_support", "linux_tray", "linux_keyring", "linux_window", "linux_install", "linux_update",
            "macos_desktop", "macos_keyring", "macos_native", "macos_support"]
 PORTABLE_NOTE = ("This file makes Shelfrip portable: it keeps your settings, shelf and disc database in this\r\n"
                  "folder instead of %APPDATA%\\Shelfrip. Delete it to use the same settings as an installed Shelfrip.\r\n")
-SHIP = ["README.md", "LICENSE.txt", "THIRD-PARTY-NOTICES.txt"]
+SHIP = ["README.md", "LICENSE.txt", "THIRD-PARTY-NOTICES.txt", "docs/anidb.md", "docs/tvdb.md"]
 
 
 def clean_source() -> Path:
@@ -119,6 +119,7 @@ def main() -> int:
     app_dir = dist / NAME
     for f in SHIP:
         if (HERE / f).exists():
+            (app_dir / f).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(HERE / f, app_dir / f)
     for tool in ("mkvtoolnix", "cyanrip"):  # empty folders (with how-to) for portable tool copies
         (app_dir / "tools" / tool).mkdir(parents=True, exist_ok=True)
