@@ -10,6 +10,7 @@ from __future__ import annotations
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import discs  # noqa: E402
@@ -63,7 +64,7 @@ class FakeTMDB:
                              for e in range(1, self.SEASONS.get(n, 0) + 1)]}
 
 
-def episodes(label, n=5, minutes=45):
+def episodes(label, n=5, minutes=45, **label_overrides):
     titles = [{"title_id": i, "output_file": f"t{i:02d}.mkv", "duration_seconds": minutes * 60 + i,
                "size_bytes": 1_000_000_000, "chapters": 8, "streams": []} for i in range(n)]
     disc = {"titles": titles, "disc_label": label}
@@ -71,8 +72,8 @@ def episodes(label, n=5, minutes=45):
     folder.mkdir(parents=True, exist_ok=True)
     lib = identify.index_library(TMP / "lib", identify.load_config())
     warnings = []
-    plan = identify.plan_tv(folder, TMP / "rip", disc, titles, identify.parse_label(label), FakeTMDB(), lib, None,
-                            identify.load_config(), warnings)
+    plan = identify.plan_tv(folder, TMP / "rip", disc, titles, {**identify.parse_label(label), **label_overrides},
+                            FakeTMDB(), lib, None, identify.load_config(), warnings)
     eps = [(it["season"], it["episodes"][0] if it.get("episodes") else it["episode"]) for it in plan["items"]
            if it["role"] == "episode"]
     return plan, eps, warnings
@@ -95,6 +96,60 @@ class FirstEpisode(unittest.TestCase):
     def test_disc_one_starts_at_one(self):
         plan, eps, warnings = episodes("PEACE_B_SEASON_1_DISC_1", n=4)
         self.assertEqual([e for _, e in eps], [1, 2, 3, 4])
+
+    def test_disc_one_ignores_existing_episode_offsets(self):
+        # #108: BOONDOCKS_S3_D1 became e11-e15 because other rips claimed e01-e10.
+        for have, claimed in [(set(), set(range(1, 11))), (set(range(1, 11)), set()),
+                              ({1, 2, 3}, {6, 7, 8, 9, 10}), (set(), set(range(1, 15)))]:
+            with self.subTest(have=have, claimed=claimed), \
+                    mock.patch.object(identify, "episodes_in_library", return_value=have), \
+                    mock.patch.object(identify, "episodes_claimed_by_plans", return_value=claimed):
+                plan, eps, warnings = episodes("BOONDOCKS_S3_D1")
+            self.assertEqual(eps, [(3, e) for e in range(1, 6)])
+            self.assertIn("disc number (disc 1, 5 a disc)", plan["match_source"])
+
+    def test_numbered_discs_claim_their_own_episode_blocks(self):
+        # Review disc 3 before discs 1 and 2, with the season already claimed/filed.
+        with mock.patch.dict(FakeTMDB.SEASONS, {3: 15}), \
+                mock.patch.object(identify, "episodes_in_library", return_value=set(range(1, 16))), \
+                mock.patch.object(identify, "episodes_claimed_by_plans", return_value=set(range(1, 16))):
+            for disc in (3, 1, 2):
+                with self.subTest(disc=disc):
+                    plan, eps, warnings = episodes(f"BOONDOCKS_S3_D{disc}")
+                    start = (disc - 1) * 5 + 1
+                    self.assertEqual(eps, [(3, e) for e in range(start, start + 5)])
+                    self.assertIn(f"disc number (disc {disc}, 5 a disc)", plan["match_source"])
+                    self.assertIn("assumes each earlier disc has 5 episodes", " ".join(warnings))
+
+    def test_disc_count_includes_episodes_in_combined_titles(self):
+        with mock.patch.object(identify, "episodes_claimed_by_plans", return_value={12}):
+            plan, eps, warnings = episodes("SHOW_S3_D2", n=2, minutes=90)
+        items = [it for it in plan["items"] if it["role"] == "episode"]
+        self.assertEqual([it["episodes"] for it in items], [[5, 6], [7, 8]])
+
+    def test_disc_one_keeps_explicit_episode_range(self):
+        plan, eps, warnings = episodes("SHOW_S3_D1_6_10")
+        self.assertEqual(eps, [(3, e) for e in range(6, 11)])
+
+    def test_disc_one_does_not_roll_over_to_next_season(self):
+        with mock.patch.object(identify, "episodes_claimed_by_plans", return_value=set(range(1, 15))):
+            plan, eps, warnings = episodes("SHOW_S1_D1")
+        self.assertEqual(eps, [(1, e) for e in range(1, 6)])
+
+    def test_disc_one_keeps_known_continuation(self):
+        plan, eps, warnings = episodes("SHOW_S3_D1", continue_from=5)
+        self.assertEqual(eps, [(3, e) for e in range(6, 11)])
+
+    def test_unknown_disc_still_continues_after_claimed_episodes(self):
+        with mock.patch.object(identify, "episodes_claimed_by_plans", return_value=set(range(1, 6))):
+            plan, eps, warnings = episodes("SHOW_S3")
+        self.assertEqual(eps, [(3, e) for e in range(6, 11)])
+
+    def test_disc_number_uses_absolute_season_numbering(self):
+        with mock.patch.object(FakeTMDB, "season", return_value={"episodes": [
+                {"episode_number": e, "name": f"Ep {e}", "runtime": 45} for e in range(27, 40)]}):
+            plan, eps, warnings = episodes("ABSOLUTE_S3_D2")
+        self.assertEqual(eps, [(3, e) for e in range(32, 37)])
 
     def test_guess_past_the_season_is_not_made(self):
         plan, eps, warnings = episodes("LONG_SEASON_1_DISC_9", n=4)  # 9 * 4 > 14 episodes
