@@ -338,17 +338,18 @@ def episodes_claimed_by_plans(rip_root: Path, this_folder: Path, show_key: str, 
             continue
         if plan.get("status") == "filed" or plan.get("show_key") != show_key:
             continue
-        for it in plan.get("items", []):
-            if it.get("role") == "episode" and it.get("action") != "skip" and it.get("season") == season:
-                for e in it.get("episodes", [it.get("episode")]):
-                    if e:
-                        eps.add(int(e))
+        eps.update(plan_episode_numbers(plan, season))
     return eps
 
 
-def episode_lengths_from_plans(rip_root: Path, this_folder: Path, show_key: str) -> list[int]:
-    """Lengths of single episodes on other discs of the same show (waiting or already filed)."""
-    out: list[int] = []
+def plan_episode_numbers(plan: dict, season: int) -> set[int]:
+    return {int(e) for it in plan.get("items", [])
+            if it.get("role") == "episode" and it.get("action") != "skip" and it.get("season") == season
+            for e in (it.get("episodes") or [it.get("episode")]) if e}
+
+
+def other_show_plans(rip_root: Path, this_folder: Path, show_key: str):
+    """Other waiting and filed discs of this show."""
     for p in list(rip_root.glob("*/plan.json")) + list(rip_root.glob("_Filed/*/plan.json")):
         if p.parent == this_folder:
             continue
@@ -358,6 +359,13 @@ def episode_lengths_from_plans(rip_root: Path, this_folder: Path, show_key: str)
             continue
         if plan.get("show_key") != show_key:
             continue
+        yield plan
+
+
+def episode_lengths_from_plans(plans: list[dict]) -> list[int]:
+    """Lengths of single episodes on other discs of the same show."""
+    out = []
+    for plan in plans:
         out += [int(it["duration_seconds"]) for it in plan.get("items", [])
                 if it.get("role") == "episode" and it.get("action") != "skip"
                 and not it.get("needs_split") and it.get("season") != 0 and it.get("duration_seconds")]

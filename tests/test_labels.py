@@ -7,7 +7,9 @@ range ("27_32") ignored, and disc 4 of a season numbered from e01.
 
 from __future__ import annotations
 
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -107,6 +109,36 @@ class FirstEpisode(unittest.TestCase):
                 plan, eps, warnings = episodes("BOONDOCKS_S3_D1")
             self.assertEqual(eps, [(3, e) for e in range(1, 6)])
             self.assertIn("disc number (disc 1, 5 a disc)", plan["match_source"])
+
+    def test_uneven_discs_continue_after_earlier_plans_only(self):
+        for filed in (False, True):
+            with self.subTest(filed=filed), tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch(__name__ + ".TMP", Path(tmp)):
+                (TMP / "lib").mkdir()
+                root = TMP / "rip"
+                for number, numbers in [(1, [1, 2, 3, 4]), (3, [10, 11, 12, 13])]:
+                    archived = filed and number == 1
+                    folder = (root / "_Filed" if archived else root) / f"disc{number}"
+                    folder.mkdir(parents=True)
+                    plan = {"show_key": "1", "disc_label": f"SHOW_S3_D{number}",
+                            "status": "filed" if archived else "proposed",
+                            "items": [{"role": "episode", "season": 3, "episodes": numbers},
+                                      {"role": "episode", "season": 3, "episode": 14, "action": "skip"}]}
+                    (folder / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
+                plan, eps, warnings = episodes("SHOW_S3_D2", n=5)
+                self.assertEqual(eps, [(3, e) for e in range(5, 10)])
+                self.assertNotIn("guessed from the disc number", plan["match_source"])
+
+    def test_later_filed_disc_does_not_set_the_continuation(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch(__name__ + ".TMP", Path(tmp)):
+            (TMP / "lib").mkdir()
+            folder = TMP / "rip" / "_Filed" / "disc3"
+            folder.mkdir(parents=True)
+            plan = {"show_key": "1", "disc_label": "SHOW_S3_D3", "status": "filed",
+                    "items": [{"role": "episode", "season": 3, "episode": 13}]}
+            (folder / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
+            plan, eps, warnings = episodes("SHOW_S3_D2", n=5, continue_from=13)
+            self.assertEqual(eps, [(3, e) for e in range(6, 11)])
 
     def test_numbered_discs_claim_their_own_episode_blocks(self):
         # Review disc 3 before discs 1 and 2, with the season already claimed/filed.
