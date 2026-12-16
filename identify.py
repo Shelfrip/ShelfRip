@@ -42,6 +42,7 @@ from library_index import (
     _under, retarget_library, nfo_tmdb_id, reuse_library_folder,
     index_library, library_show_match, EXTRA_TAGGED, has_tmdb_id,
     episodes_in_library, episodes_claimed_by_plans, episode_lengths_from_plans, quality_rank,
+    other_show_plans, plan_episode_numbers,
     file_rank, FORMAT_OF_RANK, VIDEO_EXT, library_folders,
     library_copies, mark_library_copies,
 )
@@ -768,7 +769,8 @@ def plan_tv(folder: Path, rip_root: Path, disc: dict, titles: list[dict], label_
     # ripped; TMDB's runtimes for this season (unless this disc clearly disagrees: old
     # shows often list the 30-minute slot instead of the real 22 minutes); this disc.
     tol = lambda base: max(0.15 * base, 180)
-    peers = episode_lengths_from_plans(rip_root, folder, show_key)
+    other_plans = list(other_show_plans(rip_root, folder, show_key))
+    peers = episode_lengths_from_plans(other_plans)
     runtimes = sorted({e["runtime"] * 60 for e in tmdb_eps.values() if e.get("runtime")})
     if not runtimes and tmdb and tid:
         try:
@@ -828,23 +830,43 @@ def plan_tv(folder: Path, rip_root: Path, disc: dict, titles: list[dict], label_
     n_here = sum(t.get("_multi", 1) for t in episode_titles)
     disc_no = label_info.get("disc") or 0
     from_label = False
-    if label_info.get("continue_from"):
-        # another disc of this set was filed: carry on from its last episode
-        next_ep = max([label_info["continue_from"] + 1] + [e + 1 for e in claimed if e > label_info["continue_from"]])
-        source += f"; continues after e{label_info['continue_from']:02d} from an earlier disc of this set"
+    continuation = label_info.get("continue_from")
+    earlier = set()
+    numbered_season = disc_no > 0 and label_info["season"] is not None
+    if numbered_season:
+        # Use the original labels. User-edited disc numbers are display metadata only.
+        for plan in other_plans:
+            number = parse_label(plan.get("disc_label") or "").get("disc")
+            if not number:
+                continue
+            numbers = plan_episode_numbers(plan, season)
+            if number < disc_no:
+                earlier.update(numbers)
+            elif plan.get("status") == "filed" and continuation in numbers:
+                # The remembered last episode can come from a later disc filed first.
+                continuation = None
+    if continuation:
+        prior = earlier if numbered_season else claimed
+        next_ep = max(prior | {continuation}) + 1
+        source += f"; continues after e{next_ep - 1:02d} from an earlier disc of this set"
     elif first_ep:  # the label says which episodes these are
         next_ep = first_ep
         source += source_range
         from_label = True
-    elif not have and not claimed and disc_no > 1 and n_here and (
-            not tmdb_eps or (disc_no - 1) * n_here + n_here <= max(tmdb_eps)):
-        # disc 4 of a set with nothing earlier filed: before, it started at e01. Discs of a season
-        # usually hold the same number of episodes, so guess from that and say so.
-        next_ep = (disc_no - 1) * n_here + 1
+    elif earlier:
+        next_ep = max(earlier) + 1
+        source += f"; continues after e{next_ep - 1:02d} from an earlier disc of this season"
+    elif disc_no > 0 and n_here and (
+            numbered_season or (disc_no > 1 and not have and not claimed)) and (
+            not tmdb_eps or disc_no == 1 or min(tmdb_eps) + disc_no * n_here - 1 <= max(tmdb_eps)):
+        # Disc order, not rip/review order, determines the episode block. This is
+        # only a guess: editions with unequal episode counts need confirmation.
+        next_ep = (min(tmdb_eps) if tmdb_eps else 1) + (disc_no - 1) * n_here
         source += f"; first episode guessed from the disc number (disc {disc_no}, {n_here} a disc)"
-        warnings.append(f"No earlier disc of this season is filed, so the episodes are numbered from e{next_ep:02d}, "
-                        f"guessed from the disc number (disc {disc_no} with {n_here} episodes). Check the first "
-                        f"episode on the disc case, or file the earlier discs first.")
+        warnings.append(f"Episodes are numbered from e{next_ep:02d}, guessed from the disc number "
+                        f"(disc {disc_no} with {n_here} episodes). This assumes each earlier disc has "
+                        f"{n_here} episodes. Check the first episode on the disc case.")
+        from_label = True
     # Box-set seasons (e.g. Funimation's "Season 2 Part 5") often don't match TMDB's seasons.
     # If this disc continues past the end of TMDB's season, move on to TMDB's next season. That
     # holds when carrying on from an earlier disc or part too: a part ending on a season's last
