@@ -163,7 +163,7 @@ new Function(html.match(/<script>([\s\S]*?)<\/script>/)[1]);
 const box={}, button={};
 const r={state:'done',built:'now',counts:{movies:0,shows:1},dup_movies:[],plex:{off:true},tv:[{
  title:'<Show>',year:'1999',formats:['DVD'],seasons:[{season:1,missing:null,total:3,have:0,multi:[]}],notes:['<metadata unavailable>']}]};
-const ctx={reportTimer:0,clearTimeout,api:async()=>r,$:(q)=>q==='#mkrep'?button:box};
+const ctx={reportTimer:0,clearTimeout,keepView:(root,draw)=>draw(),api:async()=>r,$:(q)=>q==='#mkrep'?button:box};
 vm.createContext(ctx);
 vm.runInContext(html.slice(html.indexOf('const esc ='),html.indexOf('const safe =')),ctx);
 vm.runInContext(html.slice(html.indexOf('async function loadReport('),html.indexOf('// First run:')),ctx);
