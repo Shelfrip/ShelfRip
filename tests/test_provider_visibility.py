@@ -13,7 +13,7 @@ const fs=require('fs'),vm=require('vm'),assert=require('assert/strict');
 const html=fs.readFileSync('review.html','utf8');
 const edited={folder:'DISC',title:'Unsaved title',items:[{name:'Manual episode'}]};
 let enabled={tmdb:true,anidb:false,tvdb:false}, redraws=0;
-const ctx={ENABLED_PROVIDERS:{...enabled},discs:[edited],$:()=>({}),
+const ctx={ENABLED_PROVIDERS:{...enabled},discs:[edited],$:()=>({}),keepView:(root,draw)=>draw(),
   redraw:i=>{assert.equal(i,0);redraws++;},render:()=>assert.fail('Replaced review edits'),
   api:async()=>({enabled_providers:{...enabled},discs:[{folder:'DISC',title:'Old saved title'}]})};
 vm.createContext(ctx);
