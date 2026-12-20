@@ -250,7 +250,7 @@ def make_handler(services: WebServices):
                 return super().do_POST()
             try:
                 b = self.body()
-                if u.path == "/api/rip" and b.get("action") == "services.dismiss_damaged":
+                if u.path == "/api/rip" and b.get("action") == "dismiss_damaged":
                     services.dismiss_damaged(str(b.get("label") or ""))
                     return self.send(200, {"ok": True})
                 if u.path == "/api/rip":

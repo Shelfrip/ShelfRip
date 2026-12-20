@@ -56,6 +56,15 @@ class WebServices(unittest.TestCase):
                 self.assertTrue(handler.send.call_args.args[1]['ok'])
                 services.lifecycle.ripper.wake.set.assert_called_once()
 
+    def test_done_button_dismisses_damaged_disc(self):
+        services = self.services('damaged')
+        handler = object.__new__(web.make_handler(services))
+        handler.path, handler.headers, handler.send = '/api/rip', {}, Mock()
+        handler.body = lambda: {'action': 'dismiss_damaged', 'label': 'GILMORE_GIRLS_S1_US_D4'}
+        handler.do_POST()
+        services.dismiss_damaged.assert_called_once_with('GILMORE_GIRLS_S1_US_D4')
+        handler.send.assert_called_once_with(200, {'ok': True})
+
     def test_invalid_track_settings_do_not_write_config(self):
         import settings
         with patch.object(settings, 'read_config', return_value={}), \
