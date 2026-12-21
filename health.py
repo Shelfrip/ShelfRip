@@ -24,6 +24,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import applog
 import paths
 
 NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -225,17 +226,10 @@ def makemkv_check(makemkvcon: str) -> dict | None:
 def tmdb_check(key: str, wait: float = 0, base: str = "") -> dict | None:
     """Your own key (key), or the Shelfrip server's shared one (base = its /v1/tmdb address, key "")."""
     def run():
-        key_ = key.strip()
-        headers = {"Accept": "application/json", "User-Agent": paths.USER_AGENT}  # Cloudflare (the shared key) refuses Python's default agent
-        url = (base.rstrip("/") or "https://api.themoviedb.org/3") + "/configuration"
-        if base:
-            pass
-        elif key_.startswith("eyJ"):
-            headers["Authorization"] = f"Bearer {key_}"
-        else:
-            url += "?api_key=" + urllib.request.quote(key_)
         try:
-            urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=15).close()
+            # Ask TMDB Through Its One Wrapper
+            import tmdb
+            tmdb.TMDB(key, base).check()
             return {"ok": True, "detail": "using Shelfrip's shared key" if base else "working"}
         except urllib.error.HTTPError as exc:
             if base and exc.code == 503:
@@ -246,7 +240,8 @@ def tmdb_check(key: str, wait: float = 0, base: str = "") -> dict | None:
                 return {"ok": False, "detail": "TMDB says this key isn't valid. Copy the \"API Key\" (or the "
                                                "\"API Read Access Token\") from your TMDB account again."}
             return {"ok": None, "detail": f"couldn't check it right now (TMDB answered {exc.code})"}
-        except Exception:
+        except Exception as exc:
+            applog.warn("health.tmdb_check", "could not reach TMDB to check the key", shared=bool(base), error=type(exc).__name__)
             return {"ok": None, "detail": "couldn't reach TMDB to check it (no internet?)"}
     ck = "tmdb:" + (base or key[-8:])
     res = _cached(ck, 3600, run)

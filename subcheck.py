@@ -53,6 +53,7 @@ from subtitle_decode import (
     _vobsub_image, _png, _crop, INK,
     ocr,
 )
+import applog
 
 HERE = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
 NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -648,8 +649,8 @@ def _judge_movie(plan, todo, tmdb, report, log):
         if str(c.get("id")) != str(plan["tmdb_id"]) and len(cands) < 4:
             try:
                 cands[str(c["id"])] = movie_profile(tmdb, c["id"])
-            except Exception:
-                pass
+            except Exception as exc:
+                applog.warn("subcheck._judge_movie", "could not load a TMDB candidate to compare dialogue with", tmdb_id=c.get("id"), error=exc)
     # Could it be a TV series instead (a feature-length pilot, say)?
     q = plan.get("search_query") or plan.get("title") or ""
     try:

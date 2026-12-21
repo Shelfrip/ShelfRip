@@ -92,6 +92,7 @@ print_lock = threading.Lock()
 # Live state for the Shelfrip app (app.py): recent log lines, what each drive is doing,
 # the running MakeMKV processes (so a rip can be cancelled) and callbacks run after each rip.
 from collections import deque
+import applog
 LOG_LINES: deque = deque(maxlen=300)
 STATUS: dict[str, dict] = {}
 PROCS: dict[str, subprocess.Popen] = {}
@@ -117,6 +118,10 @@ def log(msg: str) -> None:
             print(line, flush=True)
         except (OSError, ValueError):  # no console (pythonw)
             pass
+
+
+# Send Warnings From Every Module To This Log
+applog.SINK = log
 
 
 class SetupError(Exception):
@@ -477,8 +482,8 @@ def title_complete(cfg: dict, path: Path, title: dict) -> bool:
                 # A rip cut short by a read error is minutes short. A few seconds either way is normal
                 # (DVD lengths are rounded, cells get trimmed), and retrying those wasted a full re-read.
                 return got >= want - max(10, 0.02 * want)
-        except Exception:
-            pass
+        except Exception as exc:
+            applog.warn("rip_all.title_complete", "could not compare the rip length with the disc, checking file size instead", file=path, error=exc)
     want = title.get("size_bytes") or 0
     # Only used without MKVToolNix. MakeMKV's estimate can be several percent high, and a 3% margin
     # re-read whole discs for nothing (tester reports, PR #12); a rip cut short by a read error is
@@ -524,8 +529,8 @@ def wait_for_picks(device: str, label: str, st: dict, disc: dict | None = None) 
     for cb in ON_CHOOSE:
         try:
             cb(device, label)
-        except Exception:
-            pass
+        except Exception as exc:
+            applog.warn("rip_all.wait_for_picks", "a choose-titles callback failed", device=device, label=label, callback=getattr(cb, "__name__", cb), error=exc)
     try:
         while not ev.wait(1):
             if st.get("cancel"):
@@ -1219,8 +1224,8 @@ def rip_loaded(cfg: dict, busy: set[str], finished: dict[str, str],
                 for cb in ON_ERROR:
                     try:
                         cb(drive["device"], drive["disc_label"], str(exc))
-                    except Exception:
-                        pass
+                    except Exception as cb_exc:
+                        applog.warn("rip_all.worker", "a rip-failed callback failed", device=drive["device"], label=drive["disc_label"], callback=getattr(cb, "__name__", cb), error=cb_exc)
             finally:
                 stop.set()
                 try:

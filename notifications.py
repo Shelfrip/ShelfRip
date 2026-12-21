@@ -12,6 +12,7 @@ import desktop
 import paths
 import progress
 from pathlib import Path
+import applog
 
 
 def brrr_url(value: str) -> str:
@@ -45,8 +46,8 @@ def notify(title: str, text: str, cfg: dict, *, tray) -> None:
                 import subprocess
                 subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, timeout=30,
                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            except Exception:
-                pass
+            except Exception as exc:
+                applog.warn("notifications.notify", "Windows desktop notification failed", error=type(exc).__name__)
         elif sys.platform.startswith("linux") or sys.platform == "darwin":
             desktop.notify(title, text)
         url = (cfg.get("phone_notify_url") or "").strip()
@@ -55,8 +56,9 @@ def notify(title: str, text: str, cfg: dict, *, tray) -> None:
                 req = urllib.request.Request(url, data=text.encode("utf-8"), method="POST",
                                              headers={"Title": title.encode("ascii", "ignore").decode()})
                 urllib.request.urlopen(req, timeout=15).close()
-            except Exception:
-                pass
+            except Exception as exc:
+                # Never Log The Notification Address, It Can Hold A Private Topic
+                applog.warn("notifications.notify", "phone notification failed", status=getattr(exc, "code", ""), error=type(exc).__name__)
         brrr = cfg.get("brrr_notify_url") or ""
         if brrr:
             try:
@@ -64,8 +66,9 @@ def notify(title: str, text: str, cfg: dict, *, tray) -> None:
                                              data=json.dumps({"title": title, "message": text}).encode("utf-8"),
                                              headers={"Content-Type": "application/json"})
                 urllib.request.urlopen(req, timeout=15).close()
-            except Exception:
-                pass  # delivery is best effort; never log the secret webhook
+            except Exception as exc:
+                # Delivery Is Best Effort; Never Log The Secret Webhook
+                applog.warn("notifications.notify", "brrr notification failed", status=getattr(exc, "code", ""), error=type(exc).__name__)
     threading.Thread(target=run, daemon=True).start()
 
 

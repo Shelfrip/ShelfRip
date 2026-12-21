@@ -37,6 +37,7 @@ import identify
 import naming
 import paths
 import split
+import applog
 
 # next to the script, or next to Shelfrip.exe when built with PyInstaller
 HERE = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
@@ -371,8 +372,8 @@ def _subcheck_worker() -> None:
                 (folder / "subcheck.json").write_text(json.dumps(
                     {"plan_key": _subcheck_key(plan), "error": str(exc), "findings": [], "titles": []}),
                     encoding="utf-8")
-            except Exception:
-                pass
+            except Exception as write_exc:
+                applog.warn("review._subcheck_worker", "could not save the failed subtitle check result", folder=folder, error=write_exc)
             state = "error"
         with SUBCHECK_LOCK:
             SUBCHECK["state"][name] = state
@@ -1183,8 +1184,8 @@ def _forget_progress() -> None:
     try:
         import progress
         progress.forget_cache()
-    except Exception:
-        pass
+    except Exception as exc:
+        applog.warn("review._forget_progress", "could not reset the progress cache", error=exc)
 
 
 def verify_copy(src: Path, copy: Path, slack: float = 1) -> str:
@@ -1267,8 +1268,8 @@ def _offer_report(what: str, label: str, error: str) -> None:
     try:
         import trouble
         trouble.record(what, label, error, with_trace=True)
-    except Exception:
-        pass
+    except Exception as exc:
+        applog.warn("review._offer_report", "could not record a problem report", what=what, label=label, error=exc)
 
 
 def _place(src: Path, dst: Path, it: dict, job: dict, folder: Path, step: str) -> Path:

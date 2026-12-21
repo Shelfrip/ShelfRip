@@ -13,6 +13,7 @@ import rip_all
 import trouble
 from disc_lookup import identify_disc, in_plex_already, label_guess
 from settings import JOB_DEFAULTS, read_config
+import applog
 
 
 class Ripper:
@@ -135,8 +136,8 @@ class Ripper:
                     try:
                         if rip_all.clear_stale_locks(self.cfg):
                             rip_all.log("Removed drive lock files left by a rip that didn't finish")
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        applog.warn("ripper.Ripper.loop", "could not remove drive lock files left by an unfinished rip", error=exc)
                 try:
                     drives = rip_all.scan_drives(self.cfg)
                     if self.stopping.is_set():
