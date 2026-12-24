@@ -1524,7 +1524,7 @@ async function load(keepEdits){
       const job = byFolder[d.folder] ? byFolder[d.folder].job : ((j.jobs||{})[d.folder] || {state:"done", current:"Filed"});
       if (!providersChanged && JSON.stringify(job || null) === JSON.stringify(d.job || null)) return;
       if (job && job.state === "done" && job.current !== "Discarded" && !(d.job && d.job.state === "done")) d._justFiled = true;
-      d.job = job; redraw(i);
+      d.job = job; keepView($("#list"), () => redraw(i));
     });
     return;
   }
@@ -1806,10 +1806,38 @@ function ripFeedback(request){
   return `<div role="status" class="warn"><b>Rip request</b>${results.length ? `<ul>${results.map(r =>
     `<li>${esc(r.device)}: ${esc(r.state)} — ${esc(r.message)}</li>`).join("")}</ul>` : `<p>No disc drives found. Connect a drive and try again.</p>`}</div>`;
 }
+// A stable name for an element inside root, so the same spot can be found again after a redraw:
+// its id or data-* attributes where it has them, otherwise its position among same-tag siblings.
+function viewKey(node, root){
+  const parts = [];
+  for (let n = node; n && n !== root; n = n.parentElement){
+    if (n.id){ parts.push("#" + n.id); break; }
+    const ids = [...n.attributes].filter(a => a.name.startsWith("data-")).map(a => `${a.name}=${a.value}`).join(",");
+    if (ids){ parts.push(`${n.tagName}[${ids}]`); continue; }
+    let k = 0;
+    for (let s = n.previousElementSibling; s; s = s.previousElementSibling) if (s.tagName === n.tagName) k++;
+    parts.push(`${n.tagName}:${k}`);
+  }
+  return parts.reverse().join(">");
+}
+// Redraw root without losing your place: sections you opened or closed stay that way, and
+// scrolled lists and the page stay where they were. Timed refreshes go through this.
+function keepView(root, draw){
+  const open = new Map(), scroll = new Map(), x = window.scrollX, y = window.scrollY;
+  root.querySelectorAll("details").forEach(d => open.set(viewKey(d, root), d.open));
+  root.querySelectorAll("*").forEach(n => { if (n.scrollTop || n.scrollLeft) scroll.set(viewKey(n, root), [n.scrollLeft, n.scrollTop]); });
+  draw();
+  root.querySelectorAll("details").forEach(d => { const k = viewKey(d, root); if (open.has(k) && d.open !== open.get(k)) d.open = open.get(k); });
+  root.querySelectorAll("*").forEach(n => { const s = scroll.get(viewKey(n, root)); if (s){ n.scrollLeft = s[0]; n.scrollTop = s[1]; } });
+  if (window.scrollX !== x || window.scrollY !== y) window.scrollTo(x, y);
+}
 function renderDrives(j){
   const el = $("#drivesTab");
   if (document.activeElement && el.contains(document.activeElement) && document.activeElement.matches(".track-choices input")) return;
   if (DRIVES_DRAG){ DRIVES_HELD = j; return; }  // redrawing mid-drag would snap the scroll bar back
+  keepView(el, () => drawDrives(el, j));
+}
+function drawDrives(el, j){
   const open = document.activeElement && el.contains(document.activeElement) ? document.activeElement.id : "";
   const cards = j.drives.map(driveCard).join("") || `<p class="empty">No disc drives found yet…</p>`;
   const missing = (j.setup||[]).filter(x => !x.ok && x.required);
@@ -1961,7 +1989,7 @@ async function addNewDiscs(){
     const nd = byFolder[d.folder] || {job: (j.jobs||{})[d.folder] || (d.job ? d.job : {state:"done", current:"Filed"})};
     if (!nd.job || JSON.stringify(nd.job) === JSON.stringify(d.job || null)) return;
     if (nd.job.state === "done" && nd.job.current !== "Discarded" && !(d.job && d.job.state === "done")) d._justFiled = true;
-    d.job = nd.job; redraw(i);
+    d.job = nd.job; keepView($("#list"), () => redraw(i));
     if (nd.job.state === "running") poll();
   });
   const fresh = j.discs.filter(d => !have.has(d.folder));
@@ -2211,7 +2239,7 @@ async function loadLibraryFiles(card, offset = 0){
     $('[data-next]', el).onclick = () => loadLibraryFiles(card, offset + 100);
   } catch(e){ el.textContent = e.message; }
 }
-async function loadLibrary(refresh){
+async function loadLibrary(refresh, timed){
   clearTimeout(libraryTimer);
   initLibraryBrowser();
   const request = ++libraryRequest, el = $('#existingLibraryBox');
@@ -2226,14 +2254,16 @@ async function loadLibrary(refresh){
     $('#libraryRefresh', el).disabled = r.state === 'running';
     $('#libraryStatus', el).textContent = `${r.counts.movie} movies · ${r.counts.tv} shows · ${r.counts.music} albums` +
       (r.state === 'running' ? ' · Refreshing…' : r.built ? ` · Updated ${r.built}` : '') + (r.error ? ` · Refresh failed: ${r.error}` : '');
-    $('#librarySources', el).innerHTML = r.sources.length ? `<details><summary>Library folders (${r.sources.length})${r.sources.some(s => s.errors.length) ? ' · Some folders could not be fully read' : ''}</summary>${r.sources.map(s => `<p style="overflow-wrap:anywhere">${esc(s.library)} · ${esc(s.path)} · ${s.files} files${s.errors.map(e => `<br><span class="err">${esc(e)}</span>`).join('')}</p>`).join('')}</details>` : '<p class="help">Choose library folders in Settings to include existing media.</p>';
+    keepView($('#librarySources', el), () => $('#librarySources', el).innerHTML = r.sources.length ? `<details><summary>Library folders (${r.sources.length})${r.sources.some(s => s.errors.length) ? ' · Some folders could not be fully read' : ''}</summary>${r.sources.map(s => `<p style="overflow-wrap:anywhere">${esc(s.library)} · ${esc(s.path)} · ${s.files} files${s.errors.map(e => `<br><span class="err">${esc(e)}</span>`).join('')}</p>`).join('')}</details>` : '<p class="help">Choose library folders in Settings to include existing media.</p>');
+    // a timed refresh would close the item you have open (and reload its files): wait until it's closed
+    if (timed && $('[data-library-id][open]', el)){ if (TAB === 'library') libraryTimer = setTimeout(() => loadLibrary(false, true), 1500); return; }
     $('#libraryItems', el).innerHTML = r.items.map(libraryItemMarkup).join('') || '<p>No matching media found.</p>';
     el.querySelectorAll('[data-library-id]').forEach(card => card.ontoggle = () => { if (card.open && !$('.library-files', card).textContent) loadLibraryFiles(card); });
     $('#libraryPages', el).innerHTML = `<button data-prev ${libraryOffset ? '' : 'disabled'}>Previous titles</button><span>${r.total ? libraryOffset + 1 : 0}–${Math.min(libraryOffset + 40, r.total)} of ${r.total}</span><button data-next ${libraryOffset + 40 < r.total ? '' : 'disabled'}>Next titles</button>`;
     const pages = $('#libraryPages', el);
     $('[data-prev]', pages).onclick = () => { libraryOffset = Math.max(0, libraryOffset - 40); loadLibrary(false); };
     $('[data-next]', pages).onclick = () => { libraryOffset += 40; loadLibrary(false); };
-    if (r.state === 'running' && TAB === 'library') libraryTimer = setTimeout(() => loadLibrary(false), 1500);
+    if (r.state === 'running' && TAB === 'library') libraryTimer = setTimeout(() => loadLibrary(false, true), 1500);
   } catch(e){
     if (request === libraryRequest){
       $('#libraryStatus', el).textContent = 'Could not load library: ' + e.message;
@@ -2268,7 +2298,7 @@ async function loadReport(start){
       ? sec(`${esc(px.server_name)}: matching checks`, `<tr><td>Matching checks are not available for ${esc(px.server_name)} yet. The library report above reads your media folders directly.</td></tr>`)
       : sec("Plex: not matched, or matched to the wrong title", pr));
   }
-  el.innerHTML = head + body;
+  keepView(el, () => el.innerHTML = head + body);
   $("#mkrep", el).onclick = () => loadReport(true);
   if (r.state === "running") reportTimer = setTimeout(() => loadReport(false), 1500);
 }
@@ -2513,7 +2543,7 @@ async function loadSupporting(replace){
   try {
     const r = await api("/api/supporting", replace === undefined ? undefined : {replace});
     if (!el.isConnected) return;
-    el.innerHTML = `<p>${esc(r.state === "running" ? `Working on ${r.current || "your library"}…` : r.state === "done" ? "Finished checking supporting files." : r.state === "cancelled" ? "Stopped. Completed files were kept." : r.error || "")}</p>` + supportingResults(r.results || []);
+    keepView(el, () => el.innerHTML = `<p>${esc(r.state === "running" ? `Working on ${r.current || "your library"}…` : r.state === "done" ? "Finished checking supporting files." : r.state === "cancelled" ? "Stopped. Completed files were kept." : r.error || "")}</p>` + supportingResults(r.results || []));
     const stop = $("#support-stop");
     if (stop) stop.disabled = r.state !== "running";
     buttons.forEach(b => b && (b.disabled = r.state === "running"));
