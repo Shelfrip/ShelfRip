@@ -1670,10 +1670,23 @@ function showUpdate(v){
     tick();
   };
 }
+function damagedKinds(r){
+  // which kinds of read error MakeMKV reported, with its own words (Shelfrip's hint is only a likely cause)
+  const kinds = r.error_kinds || [];
+  if (!kinds.length) return "";
+  const list = kinds.map(k => `<li><b>${esc(k.label)}</b> × ${k.count}${(k.details||[]).length ? ` (${esc(k.details.join("; "))})` : ""}
+      <div style="color:var(--muted)">May mean: ${esc(k.hint)}</div>
+      ${(k.files||[]).length ? `<div style="color:var(--muted)">Files: ${esc(k.files.join(", "))}</div>` : ""}
+      ${(k.examples||[]).map(x => `<div style="color:var(--muted);font-family:monospace;font-size:12px;word-break:break-all">MakeMKV said: ${esc(x)}</div>`).join("")}</li>`).join("");
+  return `<details class="dmg-kinds" data-dmg-kinds="${esc(r.label)}" style="margin:2px 0 6px 26px"><summary style="color:var(--muted)">What MakeMKV reported: ${esc(kinds.map(k => `${k.count} × ${k.label.toLowerCase()}`).join(", "))}</summary>
+    <ul style="margin:6px 0">${list}</ul></details>`;
+}
 function damagedBox(st){
   const dmg = (st && st.damaged || []).map(r => `<div class="row" style="gap:8px"><span class="err">⚠</span><span>${esc(r.label)}</span>
-      <span style="color:var(--muted)">${esc(r.when)} · ${r.read_errors ? r.read_errors + " read error(s)" : ""}${r.read_errors && r.titles_failed ? ", " : ""}${r.titles_failed ? r.titles_failed + " title(s) failed" : ""}${(r.files||[]).length ? " · " + esc(r.files.slice(0,3).join(", ")) : ""}${r.problem ? ` · MakeMKV said: ${esc(r.problem)}` : ""}</span>
-      <span style="flex:1"></span><button data-dmg="${esc(r.label)}" title="Remove from this list">Done</button></div>`).join("");
+      <span style="color:var(--muted)">${esc(r.when)} · ${r.read_errors ? r.read_errors + " read error(s)" : ""}${r.read_errors && r.titles_failed ? ", " : ""}${r.titles_failed ? r.titles_failed + (r.stopped_early ? " title(s) not ripped" : " title(s) failed") : ""}${(r.files||[]).length ? " · " + esc(r.files.slice(0,3).join(", ")) : ""}${r.problem && !r.stopped_early ? ` · MakeMKV said: ${esc(r.problem)}` : ""}</span>
+      <span style="flex:1"></span><button data-dmg="${esc(r.label)}" title="Remove from this list">Done</button></div>
+      ${r.stopped_early ? `<div class="warn" style="margin:2px 0 6px 26px">Stopped early by your read-error limit: ${r.stopped_early.errors} read errors reached the limit of ${r.stopped_early.limit}. The titles saved before that are kept; nothing was retried. Last error (${esc(r.stopped_early.kind || "")}): <span style="font-family:monospace;word-break:break-all">${esc(r.stopped_early.trigger || "")}</span></div>` : ""}
+      ${damagedKinds(r)}`).join("");
   const reads = (st && st.damaged || []).some(r => r.read_errors);
   return dmg ? `<details class="panel" style="margin-bottom:24px" open><summary>${reads ? `Discs with read errors (${st.damaged.length}): clean them and click Rip again, or replace them`
     : `Discs that didn't rip completely (${st.damaged.length}): see what MakeMKV said, then click Rip again`}</summary>${dmg}</details>` : "";
@@ -2586,6 +2599,7 @@ const SET_GROUPS = [
     ["auto_rip", "Start with auto-rip on", "Rip every disc as soon as it's inserted, from the moment Shelfrip opens."],
     ["check_plex_before_rip", "Skip discs you already have", "If your library already has it in the same or better quality, the disc isn't ripped. You can still click Rip anyway."],
     ["retry_failed_titles", "Retry titles that hit read errors", "Tries once more before giving up on a scratched section."],
+    ["stop_after_read_errors", "Stop a disc after this many read errors", "0 = never stop (the default). Otherwise Shelfrip stops MakeMKV once a disc reaches this many read errors, keeps the titles already saved and doesn't retry, so a badly damaged disc gives its drive back instead of grinding for hours. The retry above counts towards the same limit. Click Rip again once the disc is cleaned.", {unit:"read errors", adv:1}],
     ["skip_duplicate_features", "Rip each movie or episode only once", "Some discs list the movie several times (often as decoys) or every scene of it as a title of its own, and TV discs often list each episode twice or add a Play All of every episode. Leaves out copies that are the same video and tracks, copies a disc database says aren't the real one, scene-by-scene titles, and a TV disc's Play All when its episodes are on the disc too. Different cuts, language versions and named extras are still ripped."],
     ["choose_tracks", "Review audio and subtitles before each rip", "After scanning, pause on the drive card to preview retained tracks and change language/category preferences for this disc."],
     ["track_filter_enabled", "Filter audio and subtitle tracks", "Removes unwanted tracks losslessly after MakeMKV finishes. Requires MKVToolNix and temporary space for another copy of each file. Off preserves MakeMKV's output."],
