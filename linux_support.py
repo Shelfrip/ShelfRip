@@ -70,6 +70,16 @@ def _decode_label(value: str) -> str:
     return raw.decode('utf-8', errors='replace')
 
 
+def media_id(block: Path, props: dict) -> str:
+    """The disc's volume id (udev's ID_FS_UUID: an ISO 9660 creation time or a UDF id) and its
+    size in sectors, read from udev and sysfs without opening the drive. '' when unknown."""
+    try:
+        size = (block / 'size').read_text().strip()
+    except OSError:
+        size = ''
+    return ' '.join(v for v in (props.get('ID_FS_UUID', '').strip().replace(' ', '_'), '' if size == '0' else size) if v)
+
+
 def access_problem(device: str) -> str:
     """Explain missing device access without changing permissions or loading drivers."""
     if not os.access(device, os.R_OK | os.W_OK):
@@ -111,6 +121,7 @@ def scan_drives() -> list[dict] | None:
         drives.append({'index': len(drives), 'device': device, 'loaded': loaded,
                        'drive_name': props.get('ID_MODEL', block.name).replace('_', ' '),
                        'disc_label': label if loaded else '', 'audio': loaded and audio,
+                       'disc_id': media_id(block, props) if loaded else '',
                        'access_error': access_problem(device)})
     return drives
 

@@ -40,7 +40,8 @@ class Ripper:
         self.rip_once = False
         self.rip_request: dict = {}
         self.force: set[str] = set()
-        self.held: dict[str, str] = {}   # device -> label held back because Plex has it
+        self.held: dict[str, str] = {}   # device -> disc (rip_all.disc_key) held back because Plex has it
+        self.seen: dict[str, str] = {}   # device -> the disc (rip_all.disc_key) last seen in it
         self.match: dict[str, dict] = {}  # device -> what its disc was recognised as before ripping
         raw = read_config()
         self.auto = bool(raw.get("auto_rip", False))
@@ -69,6 +70,22 @@ class Ripper:
         self.match.pop(device, None)
         rip_all.STATUS.pop(device, None)
         self.wake.set()
+
+    def forget_swapped(self, drives: list[dict]) -> None:
+        """A drive now holds a different disc than last time, even one with the same label
+        (disc 2 of a set after disc 1, swapped between two polls): forget what the drive said
+        about the old disc, so the new one isn't shown as done or ripped under its plan."""
+        for d in drives:
+            dev = d["device"]
+            key = rip_all.disc_key(d) if d.get("loaded") else ""
+            old = self.seen.get(dev)
+            self.seen[dev] = key
+            if old is None or not old or not key or rip_all.same_key(old, key) or dev in self.busy:
+                continue
+            self.finished.pop(dev, None)
+            self.held.pop(dev, None)
+            self.match.pop(dev, None)
+            rip_all.STATUS.pop(dev, None)
 
     def after_eject_scan(self, drives: list[dict]) -> list[dict]:
         """Ignore a brief stale OS snapshot; a new label or timeout restores discovery."""
@@ -145,6 +162,7 @@ class Ripper:
                         d["locked_elsewhere"] = (d["device"] not in self.busy and d["loaded"]
                                                  and rip_all.drive_locked(self.cfg, d["device"]))
                     self.drives = self.after_eject_scan(drives)
+                    self.forget_swapped(self.drives)
                     try:
                         for t in self.review.auto_file_tick(log=rip_all.log):
                             self.notify("Filed automatically", f"{t} matched with confidence and is being filed into your library.")
@@ -213,8 +231,8 @@ class Ripper:
                 rip_all.log(f"{d['device']} [{d['disc_label']}] couldn't check the music library first ({exc})")
                 why = ""
             if why:
-                self.finished[d["device"]] = d["disc_label"]
-                self.held[d["device"]] = d["disc_label"]
+                self.finished[d["device"]] = rip_all.disc_key(d)
+                self.held[d["device"]] = rip_all.disc_key(d)
                 rip_all.STATUS[d["device"]] = {"label": d["disc_label"], "state": "in_plex", "message": why}
                 rip_all.log(f"{d['device']} [{d['disc_label']}] {why}")
                 self.notify("Already in Plex", f"{why} Swap the disc, or click Rip anyway.")
@@ -225,8 +243,8 @@ class Ripper:
             rip_all.log(f"{d['device']} [{d['disc_label']}] couldn't check Plex first ({exc})")
             return False
         if why:
-            self.finished[d["device"]] = d["disc_label"]
-            self.held[d["device"]] = d["disc_label"]
+            self.finished[d["device"]] = rip_all.disc_key(d)
+            self.held[d["device"]] = rip_all.disc_key(d)
             rip_all.STATUS[d["device"]] = {"label": d["disc_label"], "state": "in_plex", "message": why}
             rip_all.log(f"{d['device']} [{d['disc_label']}] {why}")
             self.notify("Already in Plex", f"{d['disc_label']}: {why} Swap the disc, or click Rip anyway.")
@@ -306,7 +324,8 @@ class Ripper:
                 st.update(state="error", message=d["access_error"], label=d["disc_label"])
             drives.append({"device": d["device"], "loaded": d["loaded"], "label": d["disc_label"],
                            "ripping": ripping, "elsewhere": d.get("locked_elsewhere", False),
-                           "already": self.finished.get(d["device"]) == d["disc_label"] and not ripping,
+                           "already": rip_all.same_key(self.finished.get(d["device"]), rip_all.disc_key(d)) and not ripping,
+                           "disc_id": d.get("disc_id") or "",
                            **{k: v for k, v in st.items() if k != "label"},
                            "rip_label": st.get("label", "")})
         try:
@@ -314,9 +333,13 @@ class Ripper:
         except Exception:
             plans = []
         waiting = len(plans)
-        by_disc = {p.get("disc_label"): p for p in plans}
+        by_disc: dict[str, list[dict]] = {}
+        for p in plans:
+            by_disc.setdefault(p.get("disc_label"), []).append(p)
         for d in drives:  # what's in each drive, for its box art
-            p = by_disc.get(d["label"]) if d["label"] else None
+            # a plan of another disc with the same label (disc 1 while disc 2 is in) doesn't count
+            p = next((p for p in reversed(by_disc.get(d["label"], [])) if not p.get("disc_id")
+                      or rip_all.same_id(p["disc_id"], d["disc_id"])), None) if d["label"] else None
             m = self.match.get(d["device"])
             if p and p.get("kind") in ("movie", "tv", "music"):
                 d["match"] = {"kind": p["kind"], "title": p.get("album") if p["kind"] == "music" else p.get("title"),
