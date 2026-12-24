@@ -17,7 +17,7 @@ from notifications import brrr_url
 
 
 JOB_DEFAULTS = {**track_selection.DEFAULTS, "choose_tracks": False, "auto_file": True, "auto_file_minutes": 15, "audio_language": "eng", "subtitle_language": "",
-                "forced_subtitles": True, "retry_failed_titles": True, "job_total_discs": 0,
+                "forced_subtitles": True, "retry_failed_titles": True, "try_dvd_modes": True, "job_total_discs": 0,
                 "min_free_gb_rips": 60, "app_window": True, "tray_icon": True, "sounds": True,
                 "skip_clutter": True, "skip_duplicate_features": False, "choose_titles": False,
                 "offer_error_reports": True, "subtitle_check": False, "reference_subtitles": False,
@@ -91,6 +91,7 @@ SETTINGS = [  # (key, label, kind)
     ("keep_description_tracks", "Keep audio description", "bool"),
     ("keep_sdh_tracks", "Keep SDH subtitles", "bool"),
     ("choose_titles", "Let me choose the titles before each rip starts", "bool"),
+    ("try_dvd_modes", "When a DVD won't open, try MakeMKV's CellTrim and CellFull DVD opening modes", "bool"),
     ("job_total_discs", "Discs you plan to rip, for a progress bar (0 = no goal)", "number"),
     ("min_free_gb_rips", "Don't start a rip with less than this free in the rip folder (GB)", "number"),
     ("tmdb_api_key", "TMDB key", "secret"),
