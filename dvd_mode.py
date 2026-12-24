@@ -29,6 +29,7 @@ FALLBACKS = ("celltrim", "cellfull")  # tried in turn when Auto can't open a DVD
 REG_PATH = r"Software\MakeMKV"
 NOTE = "makemkv_dvd_mode.json"
 
+REGISTRY = os.name == "nt"  # Windows MakeMKV keeps its settings in the registry
 LOCK = threading.Lock()  # held from changing the mode until MakeMKV has opened the disc
 
 
@@ -42,7 +43,7 @@ def note_path() -> Path:
 
 def read_value() -> str | None:
     """The saved dvd_SPRemoveMethod, or None when the user never changed it (Auto)."""
-    if os.name == "nt":
+    if REGISTRY:
         import winreg
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, REG_PATH) as key:
@@ -60,7 +61,7 @@ def read_value() -> str | None:
 
 def write_value(value: str | None) -> None:
     """Save dvd_SPRemoveMethod; None removes it again (MakeMKV then uses Auto)."""
-    if os.name == "nt":
+    if REGISTRY:
         import winreg
         if value is None:
             try:

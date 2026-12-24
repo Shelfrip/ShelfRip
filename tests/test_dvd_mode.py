@@ -33,7 +33,7 @@ class Isolated(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
         self.conf = self.dir / ".MakeMKV" / "settings.conf"
-        patches = [mock.patch.object(dvd_mode.os, "name", "posix"),
+        patches = [mock.patch.object(dvd_mode, "REGISTRY", False),
                    mock.patch.object(dvd_mode, "settings_file", lambda: self.conf),
                    mock.patch.object(dvd_mode.paths, "DATA_DIR", self.dir / "data")]
         for p in patches:
@@ -51,6 +51,22 @@ class Setting(Isolated):
         self.assertEqual(self.conf.read_text(), 'app_Key = "T-abc"\ndvd_SPRemoveMethod = "2"\n')
         dvd_mode.write_value(None)
         self.assertEqual(self.conf.read_text(), 'app_Key = "T-abc"\n')  # the key is kept
+
+    @unittest.skipUnless(os.name == "nt", "the Windows registry")
+    def test_registry(self):
+        import winreg
+        with mock.patch.object(dvd_mode, "REGISTRY", True), \
+                mock.patch.object(dvd_mode, "REG_PATH", r"Software\ShelfripTest\MakeMKV"):
+            self.addCleanup(winreg.DeleteKey, winreg.HKEY_CURRENT_USER, r"Software\ShelfripTest")
+            self.addCleanup(winreg.DeleteKey, winreg.HKEY_CURRENT_USER, r"Software\ShelfripTest\MakeMKV")
+            self.assertIsNone(dvd_mode.read_value())
+            applied = dvd_mode.Applied("celltrim")
+            applied.apply()
+            self.assertEqual(dvd_mode.read_value(), "2")
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, dvd_mode.REG_PATH) as key:
+                self.assertEqual(winreg.QueryValueEx(key, dvd_mode.KEY)[1], winreg.REG_SZ)
+            applied.release()
+            self.assertIsNone(dvd_mode.read_value())
 
     def test_applied_puts_the_users_mode_back(self):
         applied = dvd_mode.Applied("cellfull")
