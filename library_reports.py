@@ -7,12 +7,13 @@ import identify
 import naming
 
 
-def report_expected_episodes(tmdb, tid: str, today=None) -> tuple[dict, list[str]]:
+def report_expected_episodes(tmdb, tid: str, today=None, why_no_id: str = "") -> tuple[dict, list[str]]:
     """Known aired episode numbers, with explicit limitations instead of silent failures."""
     import datetime as dt
     today = today or dt.date.today()
     if not tid:
-        return {}, ["No confirmed TMDB ID in the folder name or tvshow.nfo. Only gaps between local episodes could be checked; entire missing seasons could not be checked."]
+        why = f" ({why_no_id})" if why_no_id else ""
+        return {}, [f"No confirmed TMDB ID in the folder name or tvshow.nfo{why}. Only gaps between local episodes could be checked; entire missing seasons could not be checked."]
     if not tmdb:
         return {}, ["TMDB is unavailable. Entire missing seasons could not be checked."]
     try:
@@ -104,10 +105,12 @@ class LibraryReport:
                           for v in movies.values() if len({x["format_folder"] for x in v}) > 1]
             shows: dict[str, dict] = {}
             for sh in lib["shows"]:
-                tid = str(sh["id"]) if sh["id_src"] == "tmdb" else identify.nfo_tmdb_id(sh["folder"] / "tvshow.nfo")
+                tid, why = (str(sh["id"]), "") if sh["id_src"] == "tmdb" else identify.nfo_tmdb_lookup(sh["folder"] / "tvshow.nfo")
+                if why:
+                    print(f"  ! {sh['folder_name']}: no TMDB ID, because {why}")
                 key = f"tmdb-{tid}" if tid else f"{sh['norm']}|{sh['year']}"
                 e = shows.setdefault(key, {"title": sh["title"], "year": sh["year"], "id": tid,
-                                           "eps": {}, "formats": set()})
+                                           "eps": {}, "formats": set(), "why": why})
                 e["formats"].add(sh["format_folder"])
                 try:
                     files = [f for f in sh["folder"].rglob("*") if f.suffix.lower() in identify.VIDEO_EXT]
@@ -124,7 +127,7 @@ class LibraryReport:
             tv_rows = []
             for n, e in enumerate(sorted(shows.values(), key=lambda x: x["title"].lower()), 1):
                 self.state["step"] = f"Checking episode counts on TMDB ({n} of {len(shows)})"
-                expected, notes = report_expected_episodes(tmdb, e["id"])
+                expected, notes = report_expected_episodes(tmdb, e["id"], why_no_id=e["why"])
                 seasons = report_season_rows(e["eps"], expected)
                 if seasons or notes or len(e["formats"]) > 1:
                     tv_rows.append({"title": e["title"], "year": e["year"], "formats": sorted(e["formats"], key=rank, reverse=True),

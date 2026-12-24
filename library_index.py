@@ -212,21 +212,98 @@ def retarget_library(plan: dict, cfg: dict, root: str) -> str:
     return ""
 
 
-def nfo_tmdb_id(path: Path) -> str:
-    """Use an existing NFO's confirmed ID when the folder has no provider tag."""
+# TMDB fields that Kodi, Jellyfin, Emby, tinyMediaManager and Sonarr/Radarr write into NFO files
+_NFO_TMDB_TYPES = {"tmdb", "themoviedb", "tmdbid"}
+_NFO_TMDB_TAGS = {"tmdbid", "tmdb", "tmdb_id", "themoviedb"}
+_NFO_OTHER_ID = {"tvdb": "TheTVDB", "tvdbid": "TheTVDB", "imdb": "IMDb", "imdbid": "IMDb",
+                 "imdb_id": "IMDb", "anidb": "AniDB", "anidbid": "AniDB"}
+_TMDB_URL = re.compile(r"themoviedb\.org/(?:3/)?(?:tv|movie)/(\d+)", re.I)
+_TMDB_VALUE = re.compile(r"^(?:tmdb(?:id)?[-_:= ]*)?(\d{1,10})$", re.I)
+_TMDB_JSON = re.compile(r'"tmdb"\s*:\s*"?(\d{1,10})"?', re.I)
+
+
+def _tmdb_value(text: str | None) -> str:
+    m = _TMDB_VALUE.match((text or "").strip())
+    return m.group(1) if m else ""
+
+
+def _nfo_tree(data: bytes):
+    """The NFO's XML, also when a Kodi-style URL line or other text follows (or precedes) it."""
     import xml.etree.ElementTree as ET
+    text = data.decode("utf-8-sig", errors="replace").strip()
+    try:
+        return ET.fromstring(text)
+    except ET.ParseError:
+        pass
+    m = re.search(r"<(tvshow|movie|episodedetails|musicvideo)\b", text, re.I)
+    if m:
+        close = text.lower().rfind(f"</{m.group(1).lower()}>")
+        if close > m.start():
+            try:
+                return ET.fromstring(text[m.start():close + len(m.group(1)) + 3])
+            except ET.ParseError:
+                pass
+    return None
+
+
+def nfo_tmdb_lookup(path: Path) -> tuple[str, str]:
+    """(TMDB ID, "") from an existing tvshow.nfo or movie.nfo, or ("", why none was found)."""
+    name = path.name
     try:
         if path.stat().st_size > 1024 * 1024:
-            return ""
+            return "", f"{name} is over 1 MB, so it wasn't read"
         data = path.read_bytes()
-        if b"<!DOCTYPE" in data.upper() or b"<!ENTITY" in data.upper():
-            return ""
-        root = ET.fromstring(data)
-        values = [x.text for x in root.findall("uniqueid") if x.get("type", "").lower() == "tmdb"]
-        values += [root.findtext("tmdbid")]
-        return next((v.strip() for v in values if v and v.strip().isdigit()), "")
-    except (OSError, ET.ParseError):
-        return ""
+    except FileNotFoundError:
+        return "", f"there is no {name}"
+    except OSError as exc:
+        return "", f"{name} couldn't be read ({exc.strerror or exc})"
+    if b"<!DOCTYPE" in data.upper() or b"<!ENTITY" in data.upper():
+        return "", f"{name} declares a DOCTYPE or entities, so it wasn't read"
+    root = _nfo_tree(data)
+    others, bad = [], []
+    if root is not None:
+        found = []
+        for el in root.iter():
+            tag = str(el.tag).split("}")[-1].lower()
+            if tag == "uniqueid":
+                kind = (el.get("type") or "").strip().lower()
+                if kind in _NFO_TMDB_TYPES:
+                    found.append(el.text)
+                elif kind in _NFO_OTHER_ID and (el.text or "").strip():
+                    others.append(f"{_NFO_OTHER_ID[kind]} {el.text.strip()}")
+            elif tag in _NFO_TMDB_TAGS:
+                found.append(el.text)
+            elif tag in _NFO_OTHER_ID and (el.text or "").strip():
+                others.append(f"{_NFO_OTHER_ID[tag]} {el.text.strip()}")
+            elif tag in ("episodeguide", "url"):  # Kodi: {"tmdb":"615"} or a themoviedb.org address
+                blob = "".join(el.itertext())
+                m = _TMDB_JSON.search(blob) or _TMDB_URL.search(blob)
+                if m:
+                    found.append(m.group(1))
+        for v in found:
+            if _tmdb_value(v):
+                return _tmdb_value(v), ""
+        bad = [v.strip() for v in found if v and v.strip()]
+    text = data.decode("utf-8", errors="replace")
+    m = _TMDB_URL.search(text)  # a URL-only NFO, or one after the XML
+    if m:
+        return m.group(1), ""
+    if root is None:
+        m = (re.search(r"<uniqueid[^>]*type\s*=\s*[\"']tmdb[\"'][^>]*>\s*(\d{1,10})\s*<", text, re.I)
+             or re.search(r"<tmdbid>\s*(\d{1,10})\s*<", text, re.I))
+        if m:
+            return m.group(1), ""
+        return "", f"{name} isn't valid XML and has no TMDB ID or themoviedb.org link"
+    if bad:
+        return "", f"{name} has a TMDB field, but its value isn't a number ({bad[0][:40]!r})"
+    if others:
+        return "", f"{name} has no TMDB ID, only " + ", ".join(dict.fromkeys(others))
+    return "", f"{name} has no TMDB ID (no <uniqueid type=\"tmdb\"> or <tmdbid>)"
+
+
+def nfo_tmdb_id(path: Path) -> str:
+    """Use an existing NFO's confirmed ID when the folder has no provider tag."""
+    return nfo_tmdb_lookup(path)[0]
 
 
 def reuse_library_folder(generated: str, title: str, year: str, tid: str,

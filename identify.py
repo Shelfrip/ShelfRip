@@ -39,7 +39,7 @@ from library_index import (
     _split_abs, clean_lib_dir, is_full_path, lib_path,
     library_dirs, DISC_FORMATS, _same_dir, extra_libraries,
     library_choices, default_library, known_library, library_cfg,
-    _under, retarget_library, nfo_tmdb_id, reuse_library_folder,
+    _under, retarget_library, nfo_tmdb_id, nfo_tmdb_lookup, reuse_library_folder,
     index_library, library_show_match, EXTRA_TAGGED, has_tmdb_id,
     episodes_in_library, episodes_claimed_by_plans, episode_lengths_from_plans, quality_rank,
     other_show_plans, plan_episode_numbers,
