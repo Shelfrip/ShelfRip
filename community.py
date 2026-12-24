@@ -43,6 +43,7 @@ import urllib.request
 import uuid
 
 import paths
+import applog
 
 TIMEOUT = 8
 PLACEHOLDER = re.compile(r"^(Extra \d+ \(|Unused clip|Probably )", re.I)  # see identify.PLACEHOLDER
@@ -448,8 +449,9 @@ def share(plan: dict, disc: dict, cfg: dict, log=print) -> None:
                 d = body["disc"]
                 progress.note_shared("h:" + d["content_hash"] if d["content_hash"] else "s:" + d["signature"],
                                      first=SOURCE not in str(plan.get("match_source") or ""))
-            except Exception:
-                pass
+            except Exception as exc:
+                applog.warn("community.share", "could not record the shared disc for the Pioneer badge",
+                            title=plan.get("title"), error=exc)
         except Exception as exc:
             log(f"(couldn't share {plan.get('title')} with the Shelfrip disc database: {exc})")
     threading.Thread(target=run, daemon=True).start()

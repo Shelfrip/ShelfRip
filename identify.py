@@ -52,6 +52,7 @@ HERE = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) el
 import naming
 from naming import fs_safe, norm
 import paths
+import applog
 CONFIG_PATH = paths.CONFIG_PATH
 
 DEFAULTS = {
@@ -775,8 +776,9 @@ def plan_tv(folder: Path, rip_root: Path, disc: dict, titles: list[dict], label_
     if not runtimes and tmdb and tid:
         try:
             runtimes = sorted({m * 60 for m in tmdb.tv(int(tid)).get("episode_run_time") or [] if m})
-        except Exception:
-            pass
+        except Exception as exc:
+            applog.warn("identify.plan_tv", "could not read the show's episode run time from TMDB",
+                        tmdb_id=tid, error=exc)
     db_src = "TMDB"
     if not runtimes:
         runtimes = sorted({e["runtime"] * 60 for e in maze_eps.values() if e.get("runtime")})
@@ -1265,8 +1267,9 @@ def plan_folder(folder: Path, rip_root: Path, tmdb: TMDB | None, lib: dict, cfg:
         try:
             import community
             community.note_proposed(plan, disc)  # what you change in review is told apart when filing
-        except Exception:
-            pass
+        except Exception as exc:
+            applog.warn("identify.plan_folder", "could not note the proposed match for the shared disc database",
+                        folder=folder, error=exc)
     return plan
 
 
@@ -1368,8 +1371,11 @@ def attach_audio(plan: dict, folder: Path, disc: dict) -> None:
             for t in by_file.values():
                 if t.get("title_id") in by_id:
                     t["streams"] = by_id[t["title_id"]].get("streams", [])
-        except Exception:
-            pass
+        except FileNotFoundError:
+            pass  # Imported folders have no MakeMKV scan to re-read, which is normal.
+        except Exception as exc:
+            applog.warn("identify.attach_audio", "could not re-read MakeMKV's scan for track details",
+                        folder=folder, error=exc)
     names = list(plan.get("commentaries") or [])
     for it in plan["items"]:
         shared = it.pop("shared_audio", None) or []  # from the Shelfrip disc database (apply_discdb)
