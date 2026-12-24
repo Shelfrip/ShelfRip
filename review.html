@@ -1076,7 +1076,7 @@ function card(p, i){
         ${poster(p.kind, p.tmdb_id, p.kind === "tv" ? p.season : null, p.title, "big")}
         <div class="info">
           <div class="row">${confChip(p)}<span class="chip">${kind}</span><span class="chip">${esc(p.format)}</span>
-            ${p.metadata_provider === "tvdb" ? `<a class="chip" href="https://thetvdb.com/dereferrer/series/${esc(p.provider_id)}" target="_blank" rel="noopener">TheTVDB ${esc(p.provider_id)} · ${esc(p.tvdb?.order_name || p.episode_order)}</a>` : p.metadata_provider === "anidb" ? `<a class="chip" href="https://anidb.net/anime/${esc(p.provider_id)}" target="_blank" rel="noopener">AniDB ${esc(p.provider_id)} · AniDB order</a>` : p.tmdb_id ? `<a class="chip" href="https://www.themoviedb.org/${p.kind==="tv"?"tv":"movie"}/${esc(p.tmdb_id)}" target="_blank" rel="noopener">TMDB ${esc(p.tmdb_id)}</a>` : `<span class="chip warnc">no TMDB match</span>`}
+            ${p.metadata_provider === "tvdb" ? `<a class="chip" href="https://thetvdb.com/dereferrer/series/${esc(p.provider_id)}" target="_blank" rel="noopener">TheTVDB ${esc(p.provider_id)} · ${esc(p.tvdb?.order_name || p.episode_order)}</a>` : p.metadata_provider === "anidb" ? `<a class="chip" href="https://anidb.net/anime/${esc(p.provider_id)}" target="_blank" rel="noopener">AniDB ${esc(p.provider_id)} · AniDB order</a>` : p.tmdb_id ? `<a class="chip" href="https://www.themoviedb.org/${p.kind==="tv"?"tv":"movie"}/${esc(p.tmdb_id)}" target="_blank" rel="noopener">TMDB ${esc(p.tmdb_id)}</a>` : /^named by hand/.test(p.match_source || "") ? `<span class="chip" title="Not on TMDB: named as you typed it">Named by hand</span>` : `<span class="chip warnc">no TMDB match</span>`}
             <span class="chip">disc: ${esc(p.disc_label)}</span></div>
           <div class="title">${esc(p.title)}${p.year ? ` (${esc(p.year)})` : ""}${discNumberText(p) ? ` · ${esc(discNumberText(p))}` : ''}${p.kind === "tv" && epRange(p) ? `<div style="color:var(--muted);font-size:18px;font-weight:500;margin-top:2px">${esc(epRange(p))}</div>` : ""}</div>
           <div class="blurb" style="color:var(--muted);max-width:640px;font-size:13px"></div>
@@ -1099,6 +1099,13 @@ function card(p, i){
           <button class="sgo">Search</button>
         </div>
         <div class="sres"></div>
+        <div class="row manual" style="flex-wrap:wrap">
+          <span>Not on TMDB? Use the name above as it's typed:</span>
+          <label class="f">Year <input class="myear" type="number" min="1880" max="2100" placeholder="Optional" value="${esc(p.tmdb_id ? "" : p.year || "")}" style="width:90px"></label>
+          <label class="f mseason" ${p.kind==="tv" ? "" : "hidden"}>Season <input class="mseason-n" type="number" min="1" value="${esc(p.season || 1)}" style="width:64px"></label>
+          <button class="mgo">Name it myself</button>
+        </div>
+        <p class="help">For a disc no database knows, like an old cartoon collection. Pick Movie or TV show first. TV episodes are numbered in order, with no titles until you type them.</p>
       </div>
       ${autoLine(p)}
       ${liveWarnings(p).map(w => `<div class="warn${PH.test(w) ? " phwarn" : ""}">${esc(w)}</div>`).join("")}
@@ -1475,12 +1482,23 @@ function wire(p, i){
       const kind = $(".skind", el).value;
       const j = await api(`/api/search?kind=${kind}&q=${encodeURIComponent($(".sq", el).value)}`);
       res.innerHTML = j.results.map(r => `<div class="result"><button data-id="${r.id}">Use</button>
-        <b>${esc(r.title)}</b> <small>${esc(r.year)} · tmdb-${r.id}</small> <small>${esc(r.overview)}</small></div>`).join("") || "No results.";
+        <b>${esc(r.title)}</b> <small>${esc(r.year)} · tmdb-${r.id}</small> <small>${esc(r.overview)}</small></div>`).join("") || "No results. If it isn't on TMDB, use Name it myself below.";
       res.querySelectorAll("button").forEach(b => b.onclick = async () => {
         res.textContent = "Re-naming…";
         const j2 = await api("/api/rematch", {folder:p.folder, kind, tmdb_id:b.dataset.id, season: kind==="tv" ? (p.season||1) : null});
         discs[i] = j2.plan; p = j2.plan; rerender();
       });
+    } catch(e){ res.textContent = e.message; }
+  };
+  $(".skind", el).onchange = () => { $(".mseason", el).hidden = $(".skind", el).value !== "tv"; };
+  $(".mgo", el).onclick = async () => {
+    const res = $(".sres", el), kind = $(".skind", el).value, title = $(".sq", el).value.trim();
+    if (!title){ res.textContent = "Type the show or movie name in the box above first."; return; }
+    res.textContent = "Re-naming…";
+    try {
+      const j2 = await api("/api/rematch", {folder:p.folder, kind, title, year:$(".myear", el).value,
+        season: kind==="tv" ? (+$(".mseason-n", el).value || 1) : null});
+      discs[i] = j2.plan; p = j2.plan; rerender();
     } catch(e){ res.textContent = e.message; }
   };
   $(".discard", el).onclick = async () => {
