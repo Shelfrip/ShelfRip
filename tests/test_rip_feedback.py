@@ -18,7 +18,7 @@ class RipFeedback(unittest.TestCase):
         busy = {'/dev/sr2'}
         finished = {}
         with patch.object(rip_all, 'scan_drives', return_value=drives), \
-             patch.object(rip_all, 'already_ripped', side_effect=lambda c,l: l == 'DISC3'), \
+             patch.object(rip_all, 'already_ripped', side_effect=lambda c,l,d=None: l == 'DISC3'), \
              patch.object(rip_all, 'low_space', side_effect=lambda c,d: 'Free more space.' if d['device'] == '/dev/sr4' else ''), \
              patch.object(rip_all, 'same_disc_elsewhere', return_value=False), \
              patch.object(rip_all, 'acquire_lock', side_effect=lambda c,d: None if d['device'] == '/dev/sr5' else Mock()), \

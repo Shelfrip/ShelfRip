@@ -168,11 +168,14 @@ def scan_drives() -> list[dict]:
             media = status.get("DRDeviceMediaInfoKey") or {}
             loaded = loaded and not media.get("DRDeviceMediaIsBlankKey", False)
             bsd = _bsd(status)
-            label, audio = "", False
+            label, audio, disc_id = "", False, ""
             if loaded and bsd:
                 try:
                     volumes = _volumes(bsd)
                     label = next((v.get("VolumeName") for v in volumes if v.get("VolumeName")), "")
+                    named = next((v for v in volumes if v.get("VolumeName")), {})
+                    disc_id = " ".join(str(v).replace(" ", "_") for v in (named.get("VolumeUUID"),
+                                       named.get("TotalSize") or named.get("Size")) if v)
                     audio = any(v.get("FilesystemType") == "cddafs" for v in volumes)
                 except (OSError, ValueError, subprocess.TimeoutExpired):
                     pass  # an unmounted disc is still available to MakeMKV
@@ -185,7 +188,7 @@ def scan_drives() -> list[dict]:
             found.append({"index": len(found), "device": device_id(info), "loaded": loaded,
                           "drive_name": " ".join(str(info.get(k, "")).strip() for k in
                               ("DRDeviceVendorNameKey", "DRDeviceProductNameKey")).strip(),
-                          "disc_label": label, "audio": audio, "media_device": bsd})
+                          "disc_label": label, "audio": audio, "disc_id": disc_id, "media_device": bsd})
     return found
 
 
