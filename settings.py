@@ -17,7 +17,7 @@ from notifications import brrr_url
 
 
 JOB_DEFAULTS = {**track_selection.DEFAULTS, "choose_tracks": False, "auto_file": True, "auto_file_minutes": 15, "audio_language": "eng", "subtitle_language": "",
-                "forced_subtitles": True, "retry_failed_titles": True, "job_total_discs": 0,
+                "forced_subtitles": True, "retry_failed_titles": True, "stop_after_read_errors": 0, "job_total_discs": 0,
                 "min_free_gb_rips": 60, "app_window": True, "tray_icon": True, "sounds": True,
                 "skip_clutter": True, "skip_duplicate_features": False, "choose_titles": False,
                 "offer_error_reports": True, "subtitle_check": False, "reference_subtitles": False,
@@ -80,6 +80,7 @@ SETTINGS = [  # (key, label, kind)
     ("subtitle_language", "Turn on full subtitles in this language (empty = off)", "text"),
     ("forced_subtitles", "Show forced subtitles (foreign-dialogue lines) automatically", "bool"),
     ("retry_failed_titles", "Retry titles that hit read errors once", "bool"),
+    ("stop_after_read_errors", "Stop a disc after this many read errors (0 = never)", "number"),
     ("offer_error_reports", "When something fails, offer to send an error report", "bool"),
     ("skip_duplicate_features", "Rip each movie or episode only once (no duplicate copies, scene-by-scene titles or TV Play Alls)", "bool"),
     ("choose_tracks", "Review audio/subtitle preferences before each rip", "bool"),

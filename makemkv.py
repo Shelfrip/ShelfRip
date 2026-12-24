@@ -175,11 +175,13 @@ SAVE_PHASES = {5024, 5017}  # PRGT "Saving all titles to MKV files" / PRGC "Savi
 
 
 def run_makemkv(cfg: dict, args: list[str], logfile: Path | None = None,
-                on_progress=None, device: str = "", on_phase=None, timeout: float = 0, *, processes_by_device: dict, attach_process=end_with_us) -> tuple[int, str]:
+                on_progress=None, device: str = "", on_phase=None, timeout: float = 0, *, processes_by_device: dict, attach_process=end_with_us,
+                on_line=None) -> tuple[int, str]:
     """Run makemkvcon in robot mode. on_progress(fraction) gets the saving progress only: before it
     saves, every `mkv` run opens and analyses the whole disc again, and MakeMKV's progress bar runs
     through that too (that's how a rip could sit at 83% with nothing written). on_phase(name) gets
-    what MakeMKV is doing meanwhile ("Opening Blu-ray disc", "Analyzing seamless segments", ...)."""
+    what MakeMKV is doing meanwhile ("Opening Blu-ray disc", "Analyzing seamless segments", ...).
+    on_line(line, proc) sees every other line as it arrives (used to stop a disc early on read errors)."""
     cmd = [cfg["makemkvcon_path"], "-r", "--progress=-same"] + args
     import processes
     proc = processes.spawn(
@@ -228,6 +230,8 @@ def run_makemkv(cfg: dict, args: list[str], logfile: Path | None = None,
             lines.append(line)
             if fh:
                 fh.write(line + "\n")
+            if on_line:
+                on_line(line, proc)
     finally:
         if timeout:
             killer.cancel()
