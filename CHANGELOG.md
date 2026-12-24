@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.1](https://github.com/Shelfrip/ShelfRip/compare/v1.3.0...v1.3.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* keep open sections and scroll position when screens refresh ([#116](https://github.com/Shelfrip/ShelfRip/issues/116)) ([780c9d2](https://github.com/Shelfrip/ShelfRip/commit/780c9d24b6ebf761e242f1a2cedc9824e23553a8))
+
 ## [1.3.0](https://github.com/Shelfrip/ShelfRip/compare/v1.2.0...v1.3.0) (2026-12-20)
 
 
