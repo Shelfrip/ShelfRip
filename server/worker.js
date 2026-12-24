@@ -269,6 +269,28 @@ function answerKey(t) {
 // often than you'd think, but the playlist is what TheDiscDB uses too).
 const titleKey = t => t.source_file ? `${t.source_file}|${Math.round((t.duration_s || 0) / 2)}` : `size|${t.size_bytes}`;
 
+// A DVD title has no playlist name, only MakeMKV's size estimate, and that differs by a few KB
+// between people's rips of the same disc (one chapter more or less). Matched by exact size, their
+// votes never met and the export listed each episode twice (Dec 2026). So a DVD title takes the key
+// of the closest one already seen within this many bytes and 2 seconds, from someone else's filing.
+const DVD_SIZE_SLACK = 64 * 1024;
+function dvdKeys() {
+  const seen = [];   // { key, size, dur }
+  return (t, used) => {
+    if (t.source_file || !t.size_bytes) return titleKey(t);
+    let best = null;
+    for (const s of seen) {
+      const gap = Math.abs(s.size - t.size_bytes);
+      if (gap <= DVD_SIZE_SLACK && Math.abs(s.dur - (t.duration_s || 0)) <= 2 && !used.has(s.key)
+          && (!best || gap < best.gap)) best = { key: s.key, gap };
+    }
+    if (best) return best.key;
+    const key = titleKey(t);
+    seen.push({ key, size: t.size_bytes, dur: t.duration_s || 0 });
+    return key;
+  };
+}
+
 const idKey = r => `${r.kind}|${r.tmdb_id}|${r.kind === "tv" ? r.season ?? "" : ""}`;
 
 const weightOf = x => x.accepted ? ACCEPTED_WEIGHT : 1;
@@ -324,10 +346,12 @@ function consensus(rows, reports = []) {
   const runnerUp = ranked[1] ? Math.max(0, score(ranked[1])) : 0;
   const discMargin = score(agree) - runnerUp;
   // 2. what each title is, among those who agree on the disc
-  const per = new Map();
+  const per = new Map(), keyOf = dvdKeys();
   for (const r of agree) {
+    const used = new Set();   // two titles of one filing never share a key
     for (const t of JSON.parse(r.titles)) {
-      const k = titleKey(t);
+      const k = keyOf(t, used);
+      used.add(k);
       if (!per.has(k)) per.set(k, new Map());
       const votes = per.get(k), a = answerKey(t);
       if (!votes.has(a)) votes.set(a, { title: t, n: 0, w: 0, names: new Map(), tracks: [] });

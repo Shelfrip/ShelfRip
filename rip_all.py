@@ -982,7 +982,11 @@ def rip_disc(cfg: dict, drive: dict) -> dict:
         t["ripped"] = bool(name and name in mkvs)
     m = re.search(r"(\d+) titles? saved(?:, (\d+) failed)?", rip_out)
     saved = int(m.group(1)) if m else len(mkvs)
-    failed = int(m.group(2) or 0) if m else max(0, n_titles - len(skipped) - len(mkvs))
+    # Titles left out on purpose (copies, Play Alls, and ones you unticked in the title picker) carry
+    # "skipped_duplicate_of"; only a wanted title with no file failed. Counting from dupes.plan's
+    # skips alone made every unticked title a "failure" and sent false error reports (12-2026).
+    left_out = sum(1 for t in disc["titles"] if "skipped_duplicate_of" in t)
+    failed = int(m.group(2) or 0) if m else max(0, n_titles - max(left_out, len(skipped)) - len(mkvs))
     status = "cancelled" if cancelled else "ok" if rc == 0 and failed == 0 and mkvs else "check"
     disc.update({"status": status, "titles_saved": saved, "titles_failed": failed,
                  "finished_at": dt.datetime.now().isoformat(timespec="seconds")})

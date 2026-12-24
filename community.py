@@ -146,35 +146,49 @@ def lookup(disc: dict, titles: list[dict], cfg: dict, log=print) -> dict | None:
     }
 
 
+DVD_SIZE_SLACK = 64 * 1024  # bytes; the server matches DVD titles the same way
+
+
 def _pair_titles(rows: list[dict], titles: list[dict], ans: dict, catalog) -> dict[str, dict]:
     """Match the database's titles to this rip's files (same size, or same playlist and length),
     as rows apply_discdb takes, keyed by output file."""
     pairs: dict[str, dict] = {}
     used: set[int] = set()
+
+    def near_size(r: dict, t: dict) -> int | None:
+        """How far apart a DVD title's sizes are, when close enough to be the same title. MakeMKV's
+        size for a DVD title differs by a few KB between rips of the same disc (Dec 2026)."""
+        a, b = int(r.get("size_bytes") or 0), int(t.get("size_bytes") or 0)
+        if not a or not b or r.get("source_file") or abs(a - b) > DVD_SIZE_SLACK:
+            return None
+        if abs((r.get("duration_s") or 0) - t.get("duration_seconds", 0)) > 2:
+            return None
+        return abs(a - b)
+
     for t in titles:
-        for i, r in enumerate(rows):
-            if i in used:
-                continue
-            same_size = r.get("size_bytes") and r.get("size_bytes") == t.get("size_bytes")
-            same_play = (r.get("source_file") and r.get("source_file") == t.get("source_file") and
-                         abs((r.get("duration_s") or 0) - t.get("duration_seconds", 0)) <= 2)
-            if same_size or same_play:
-                if r.get("role") not in ("main", "edition", "episode", "extra", "play_all"):
-                    raise ValueError(f"unknown role {r.get('role')!r}")
-                row = catalog._as_discdb_row({
-                    "role": r.get("role"), "kept": r.get("kept"), "category": r.get("category"),
-                    "name": r.get("name") or "", "season": r.get("season"), "episode": r.get("episode"),
-                    "size_bytes": r.get("size_bytes"), "duration_s": r.get("duration_s")})
-                row["votes"], row["confirmed"] = r.get("votes", 0), bool(r.get("confirmed"))
-                row["episode_last"] = str(r["episode_last"]) if str(r.get("episode_last") or "").isdigit() else ""
-                c = r.get("confidence")
-                row["confidence"] = 100 if ans.get("locked") else (  # 0-100; anything else is dropped
-                    max(0, min(100, int(c))) if isinstance(c, (int, float)) and not isinstance(c, bool) else None)
-                if isinstance(r.get("tracks"), dict):
-                    row["tracks"] = r["tracks"]
-                pairs[t["output_file"]] = row
-                used.add(i)
-                break
+        free = [i for i in range(len(rows)) if i not in used]
+        same_size = [i for i in free if rows[i].get("size_bytes") and rows[i].get("size_bytes") == t.get("size_bytes")]
+        same_play = [i for i in free if rows[i].get("source_file") and rows[i].get("source_file") == t.get("source_file")
+                     and abs((rows[i].get("duration_s") or 0) - t.get("duration_seconds", 0)) <= 2]
+        near = sorted((g, i) for i in free for g in [near_size(rows[i], t)] if g is not None)
+        pick = (same_size or same_play or [i for _, i in near] or [None])[0]
+        if pick is not None:
+            r = rows[pick]
+            if r.get("role") not in ("main", "edition", "episode", "extra", "play_all"):
+                raise ValueError(f"unknown role {r.get('role')!r}")
+            row = catalog._as_discdb_row({
+                "role": r.get("role"), "kept": r.get("kept"), "category": r.get("category"),
+                "name": r.get("name") or "", "season": r.get("season"), "episode": r.get("episode"),
+                "size_bytes": r.get("size_bytes"), "duration_s": r.get("duration_s")})
+            row["votes"], row["confirmed"] = r.get("votes", 0), bool(r.get("confirmed"))
+            row["episode_last"] = str(r["episode_last"]) if str(r.get("episode_last") or "").isdigit() else ""
+            c = r.get("confidence")
+            row["confidence"] = 100 if ans.get("locked") else (  # 0-100; anything else is dropped
+                max(0, min(100, int(c))) if isinstance(c, (int, float)) and not isinstance(c, bool) else None)
+            if isinstance(r.get("tracks"), dict):
+                row["tracks"] = r["tracks"]
+            pairs[t["output_file"]] = row
+            used.add(pick)
     return pairs
 
 
