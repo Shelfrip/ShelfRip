@@ -186,6 +186,21 @@ class Lookup(unittest.TestCase):
         self.assertEqual(known["confidence"], 100)
         self.assertIsNone(known["pairs"]["t00.mkv"]["confidence"])
 
+    def test_dvd_titles_pair_despite_a_few_kb(self):
+        # Dec 2026: MakeMKV's size for the same DVD episode differs by ~10 KB between people's rips,
+        # so an answer for Simpsons S8 D3 named none of the second person's episodes
+        import catalog
+        rows = [{"source_file": "", "duration_s": 1364, "size_bytes": 999_131_136, "role": "episode",
+                 "kept": 1, "season": 8, "episode": 14},
+                {"source_file": "", "duration_s": 1366, "size_bytes": 917_002_240, "role": "episode",
+                 "kept": 1, "season": 8, "episode": 15}]
+        mine = [{"output_file": "a.mkv", "duration_seconds": 1366, "size_bytes": 917_012_480},
+                {"output_file": "b.mkv", "duration_seconds": 1364, "size_bytes": 999_141_376},
+                {"output_file": "c.mkv", "duration_seconds": 1364, "size_bytes": 999_141_376 + 300_000}]
+        pairs = community._pair_titles(rows, mine, {}, catalog)
+        self.assertEqual(sorted(pairs), ["a.mkv", "b.mkv"])   # c is 300 KB off: another title
+        self.assertEqual((pairs["a.mkv"]["episode"], pairs["b.mkv"]["episode"]), ("15", "14"))
+
     def test_commentary_names_carried_over(self):
         p = plan()
         for it in p["items"]:

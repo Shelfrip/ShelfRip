@@ -285,6 +285,31 @@ const tests = {
     assert.equal((await admin("feedback/logs?id=999")).status, 404);
   },
 
+  async "DVD titles a few KB apart are one title: votes meet, nothing listed twice"() {
+    // Dec 2026: two people's MakeMKV sizes for the same DVD episodes differ by ~10 KB (6 vs 7
+    // chapters); matched by exact size, the votes split and the export listed each episode twice
+    const env = freshEnv();
+    const dvd = (n, delta, ep2 = 2) => ({
+      install_id: install(n), app_version: "1.3.0",
+      disc: { content_hash: HASH, signature: "", format: "DVD", label: "SIMPSONS_S8D3", name: "Simpsons" },
+      media: { kind: "tv", title: "The Simpsons", year: "1989", tmdb_id: "456", season: 8 },
+      titles: [
+        { source_file: "", duration_s: 1364, size_bytes: 999131136 + delta, chapters: 6, role: "episode", kept: true, season: 8, episode: 1 },
+        { source_file: "", duration_s: 1366, size_bytes: 917002240 + delta, chapters: 6, role: "episode", kept: true, season: 8, episode: ep2 },
+        { source_file: "", duration_s: 1366, size_bytes: 917002240 + 300000, chapters: 6, role: "extra", kept: true, category: "Featurettes", name: "Other" },
+      ],
+    });
+    assert.equal((await call(env, "POST", "/v1/submit", dvd(1, 0))).status, 200);
+    assert.equal((await call(env, "POST", "/v1/submit", dvd(2, 10240))).status, 200);
+    const { body } = await look(env);
+    assert.equal(body.titles.length, 3);
+    const ep = n => body.titles.filter(t => t.episode === n);
+    assert.equal(ep(1).length, 1);
+    assert.equal(ep(1)[0].votes, 2);
+    assert.equal(ep(1)[0].confirmed, true);
+    assert.equal(ep(2)[0].votes, 2);
+  },
+
   async "export: every disc's answer from a few queries, same as looking each one up"() {
     // 2026-12-05: with ~950 discs the export ran 3 queries per disc and failed with a 500
     const env = freshEnv();
