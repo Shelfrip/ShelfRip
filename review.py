@@ -1689,8 +1689,9 @@ class Handler(BaseHTTPRequestHandler):
                     old = None
                 was, proposed = (old or {}).get("community_answer"), (old or {}).get("proposed")
                 root = (old.get("library_root") or "") if old is not None else None  # stay in the library it was going into
-                plan = plan_disc(folder, override={
-                    "kind": b.get("kind"), "tmdb_id": b.get("tmdb_id"), "season": b.get("season")}, root=root)
+                plan = plan_disc(folder, override={  # title + year, with no tmdb_id: a disc named by hand
+                    "kind": b.get("kind"), "tmdb_id": b.get("tmdb_id"), "season": b.get("season"),
+                    "title": b.get("title"), "year": b.get("year")}, root=root)
                 if was and not plan.get("community_answer"):
                     plan["community_answer"] = was
                 if proposed:  # Shelfrip's first suggestion, so filing can say you picked another
