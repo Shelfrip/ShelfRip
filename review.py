@@ -373,7 +373,8 @@ def _subcheck_worker() -> None:
                     {"plan_key": _subcheck_key(plan), "error": str(exc), "findings": [], "titles": []}),
                     encoding="utf-8")
             except Exception as write_exc:
-                applog.warn("review._subcheck_worker", "could not save the failed subtitle check result", folder=folder, error=write_exc)
+                applog.warn("review._subcheck_worker", "could not save the failed subtitle check result",
+                            folder=folder, error=write_exc)
             state = "error"
         with SUBCHECK_LOCK:
             SUBCHECK["state"][name] = state

@@ -58,7 +58,8 @@ def notify(title: str, text: str, cfg: dict, *, tray) -> None:
                 urllib.request.urlopen(req, timeout=15).close()
             except Exception as exc:
                 # Never Log The Notification Address, It Can Hold A Private Topic
-                applog.warn("notifications.notify", "phone notification failed", status=getattr(exc, "code", ""), error=type(exc).__name__)
+                applog.warn("notifications.notify", "phone notification failed",
+                            status=getattr(exc, "code", ""), error=type(exc).__name__)
         brrr = cfg.get("brrr_notify_url") or ""
         if brrr:
             try:
@@ -68,7 +69,8 @@ def notify(title: str, text: str, cfg: dict, *, tray) -> None:
                 urllib.request.urlopen(req, timeout=15).close()
             except Exception as exc:
                 # Delivery Is Best Effort; Never Log The Secret Webhook
-                applog.warn("notifications.notify", "brrr notification failed", status=getattr(exc, "code", ""), error=type(exc).__name__)
+                applog.warn("notifications.notify", "brrr notification failed",
+                            status=getattr(exc, "code", ""), error=type(exc).__name__)
     threading.Thread(target=run, daemon=True).start()
 
 

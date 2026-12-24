@@ -241,7 +241,8 @@ def tmdb_check(key: str, wait: float = 0, base: str = "") -> dict | None:
                                                "\"API Read Access Token\") from your TMDB account again."}
             return {"ok": None, "detail": f"couldn't check it right now (TMDB answered {exc.code})"}
         except Exception as exc:
-            applog.warn("health.tmdb_check", "could not reach TMDB to check the key", shared=bool(base), error=type(exc).__name__)
+            applog.warn("health.tmdb_check", "could not reach TMDB to check the key",
+                        shared=bool(base), error=type(exc).__name__)
             return {"ok": None, "detail": "couldn't reach TMDB to check it (no internet?)"}
     ck = "tmdb:" + (base or key[-8:])
     res = _cached(ck, 3600, run)

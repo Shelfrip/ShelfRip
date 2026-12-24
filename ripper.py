@@ -137,7 +137,8 @@ class Ripper:
                         if rip_all.clear_stale_locks(self.cfg):
                             rip_all.log("Removed drive lock files left by a rip that didn't finish")
                     except Exception as exc:
-                        applog.warn("ripper.Ripper.loop", "could not remove drive lock files left by an unfinished rip", error=exc)
+                        applog.warn("ripper.Ripper.loop", "could not remove drive lock files left by an unfinished rip",
+                                    error=exc)
                 try:
                     drives = rip_all.scan_drives(self.cfg)
                     if self.stopping.is_set():

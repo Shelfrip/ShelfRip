@@ -264,7 +264,8 @@ def poster(tmdb, kind: str, tmdb_id: str, season=None) -> dict:
         try:
             _POSTERS.update(json.loads(POSTER_CACHE.read_text(encoding="utf-8")))
         except Exception as exc:
-            applog.warn("progress.poster", "poster cache file is unreadable, starting a new one", once=True, path=POSTER_CACHE, error=exc)
+            applog.warn("progress.poster", "poster cache file is unreadable, starting a new one",
+                        once=True, path=POSTER_CACHE, error=exc)
     hit = _POSTERS.get(key)
     if hit and time.time() - hit.get("t", 0) < 30 * 86400:
         return hit
@@ -280,7 +281,8 @@ def poster(tmdb, kind: str, tmdb_id: str, season=None) -> dict:
             path = s.get("poster_path") or path
             overview = s.get("overview") or overview
         except Exception as exc:
-            applog.warn("progress.poster", "could not load the season poster from TMDB", once=True, tmdb_id=tmdb_id, season=season, error=exc)
+            applog.warn("progress.poster", "could not load the season poster from TMDB",
+                        once=True, tmdb_id=tmdb_id, season=season, error=exc)
     date = info.get("release_date") or info.get("first_air_date") or ""
     out = {"url": IMG + path if path else "", "title": info.get("title") or info.get("name") or "",
            "year": date[:4], "overview": overview[:400], "t": time.time()}
@@ -302,7 +304,8 @@ def _season_cache() -> dict:
         try:
             _SEASONS.update(json.loads(SEASON_CACHE.read_text(encoding="utf-8")))
         except Exception as exc:
-            applog.warn("progress._season_cache", "season cache file is unreadable, starting a new one", once=True, path=SEASON_CACHE, error=exc)
+            applog.warn("progress._season_cache", "season cache file is unreadable, starting a new one",
+                        once=True, path=SEASON_CACHE, error=exc)
     return _SEASONS
 
 
@@ -343,7 +346,8 @@ def seasons(tmdb, rip_root: Path, lib_root: Path) -> dict:
                 hit = {"total": len(aired), "t": time.time()}
                 cache[ck] = hit
             except Exception as exc:
-                applog.warn("progress.seasons", "could not load the season's episode count from TMDB", once=True, tmdb_id=tid, season=sn, error=exc)
+                applog.warn("progress.seasons", "could not load the season's episode count from TMDB",
+                            once=True, tmdb_id=tid, season=sn, error=exc)
         total = (hit or {}).get("total") or 0
         have = set(row["filed"])
         try:

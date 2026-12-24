@@ -483,7 +483,8 @@ def title_complete(cfg: dict, path: Path, title: dict) -> bool:
                 # (DVD lengths are rounded, cells get trimmed), and retrying those wasted a full re-read.
                 return got >= want - max(10, 0.02 * want)
         except Exception as exc:
-            applog.warn("rip_all.title_complete", "could not compare the rip length with the disc, checking file size instead", file=path, error=exc)
+            applog.warn("rip_all.title_complete", "could not compare the rip length with the disc, checking file size instead",
+                        file=path, error=exc)
     want = title.get("size_bytes") or 0
     # Only used without MKVToolNix. MakeMKV's estimate can be several percent high, and a 3% margin
     # re-read whole discs for nothing (tester reports, PR #12); a rip cut short by a read error is
@@ -530,7 +531,8 @@ def wait_for_picks(device: str, label: str, st: dict, disc: dict | None = None) 
         try:
             cb(device, label)
         except Exception as exc:
-            applog.warn("rip_all.wait_for_picks", "a choose-titles callback failed", device=device, label=label, callback=getattr(cb, "__name__", cb), error=exc)
+            applog.warn("rip_all.wait_for_picks", "a choose-titles callback failed",
+                        device=device, label=label, callback=getattr(cb, "__name__", cb), error=exc)
     try:
         while not ev.wait(1):
             if st.get("cancel"):
@@ -1225,7 +1227,8 @@ def rip_loaded(cfg: dict, busy: set[str], finished: dict[str, str],
                     try:
                         cb(drive["device"], drive["disc_label"], str(exc))
                     except Exception as cb_exc:
-                        applog.warn("rip_all.worker", "a rip-failed callback failed", device=drive["device"], label=drive["disc_label"], callback=getattr(cb, "__name__", cb), error=cb_exc)
+                        applog.warn("rip_all.worker", "a rip-failed callback failed",
+                                    device=drive["device"], label=drive["disc_label"], callback=getattr(cb, "__name__", cb), error=cb_exc)
             finally:
                 stop.set()
                 try:
