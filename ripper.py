@@ -12,7 +12,7 @@ import paths
 import rip_all
 import trouble
 from disc_lookup import identify_disc, in_plex_already, label_guess
-from settings import JOB_DEFAULTS, read_config
+from settings import JOB_DEFAULTS, read_config, set_drive_hidden
 import applog
 
 
@@ -71,6 +71,22 @@ class Ripper:
         self.match.pop(device, None)
         rip_all.STATUS.pop(device, None)
         self.wake.set()
+
+    def hide_drive(self, device: str, hidden: bool) -> str:
+        """Hide a drive you never rip from, or show it again. Returns why not, or ''."""
+        drive = next((d for d in self.drives if d["device"] == device), None)
+        if not drive:
+            return "That drive isn't connected any more."
+        if hidden and device in self.busy:
+            return "That drive is ripping. Cancel it first."
+        with paths.CONFIG_LOCK:
+            saved = set_drive_hidden(device, hidden)
+        if self.cfg:
+            self.cfg["hidden_drives"] = saved
+        drive["hidden"] = hidden  # the page shows it now; the next scan agrees
+        self.force.discard(device)
+        rip_all.log(f"{device} hidden: Shelfrip won't rip from it" if hidden else f"{device} shown again")
+        return ""
 
     def forget_swapped(self, drives: list[dict]) -> None:
         """A drive now holds a different disc than last time, even one with the same label
@@ -315,8 +331,11 @@ class Ripper:
     def state(self) -> dict:
         """Everything the Home page polls for: each drive with its rip progress and filing status,
         setup problems, queue stats, errors to offer reporting, and the latest log lines."""
-        drives = []
+        drives, hidden = [], []
         for d in self.drives:
+            if d.get("hidden") and d["device"] not in self.busy:  # a rip already going stays in view
+                hidden.append({"device": d["device"], "loaded": d["loaded"], "label": d["disc_label"]})
+                continue
             st = dict(rip_all.STATUS.get(d["device"], {}))
             st.pop("cancel", None)
             ripping = d["device"] in self.busy
@@ -382,5 +401,5 @@ class Ripper:
         if time.time() - self.leftovers["t"] > 20:
             self.leftovers.update(t=time.time(), n=len(health.leftovers()), gui=health.makemkv_window_open())
         offer = {**JOB_DEFAULTS, **read_config()}.get("offer_error_reports", True)
-        return {"rip_request": self.rip_request, "failures": trouble.pending() if offer else [], "leftover_makemkv": self.leftovers["n"], "makemkv_open": self.leftovers["gui"], "auto": self.auto, "error": self.error, "drives": drives, "stats": stats, "filing": filing, "waiting": waiting, "setup": setup, "active": active,
+        return {"rip_request": self.rip_request, "failures": trouble.pending() if offer else [], "leftover_makemkv": self.leftovers["n"], "makemkv_open": self.leftovers["gui"], "auto": self.auto, "error": self.error, "drives": drives, "hidden_drives": hidden, "stats": stats, "filing": filing, "waiting": waiting, "setup": setup, "active": active,
                 "log": list(rip_all.LOG_LINES)[-40:]}

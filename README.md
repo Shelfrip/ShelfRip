@@ -39,6 +39,9 @@ server expects it.
   "Play All" titles whose episodes are on the disc are left out before ripping. Different cuts,
   language versions and named extras are always ripped, and a TV disc with only a "Play All" keeps it
   so it can be split into episodes.
+- **Hides drives you never rip from.** A virtual drive for mounting ISO files, say: click **Hide** on
+  its card on the Home tab and Shelfrip leaves it alone. Hidden drives are listed under the others,
+  with **Show again** next to each.
 - **Imports videos you ripped before.** On the Review tab, click "Import a folder" and pick a folder
   of MKVs (from MakeMKV on its own, or anything else). Shelfrip moves them into its rip folder (or
   copies them, from another drive), reads each file's length and tracks with MKVToolNix, and names
@@ -201,7 +204,9 @@ record and is retained when choosing another title or starting naming over.
 Each ripped disc gets a card with the box art. If the cover isn't the disc in your hand, click
 **No, pick the right one**. Each title gets a row:
 
-- **Keep** or **Skip.** Skipped titles are deleted once the disc is filed.
+- **Keep** or **Skip.** Skipped titles are deleted once the disc is filed. **Keep all** and **Skip all**
+  above the list set every title at once, which helps on bonus discs with dozens of extras. **Undo**
+  puts your choices back.
 - **Type:** the movie, an episode, or a kind of extra.
 - **Name:** what the file will be called. The full path in your library is shown underneath.
 
@@ -264,6 +269,9 @@ If MakeMKV itself says its key has expired, copy the new beta key from the forum
 modes. Shelfrip tries CellTrim and then CellFull on its own before it gives up, and puts your
 MakeMKV setting back afterwards (Settings › Ripping › **Try other DVD opening modes**). If it still
 fails, clean the disc or try another drive.
+
+**A drive is missing from the Home tab, or its discs don't rip.** It may be hidden: look for it under
+the drive cards and click **Show again**.
 
 **It picked the wrong movie or show.** Before filing, click **No, pick the right one** on the card.
 After filing, open the disc on My shelf and use **Wrong movie?** or **Wrong show or season?**.
