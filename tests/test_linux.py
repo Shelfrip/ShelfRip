@@ -72,6 +72,16 @@ class Discovery(unittest.TestCase):
         self.assertEqual(run.call_count, 2)
         self.assertTrue(all(c.args[0][1:3] == ["info", "--query=property"] for c in run.call_args_list))
 
+    def test_disc_id_from_volume_uuid_and_size(self):
+        self.device("sr1")
+        (self.root / "sr1" / "size").write_text("31435392\n")
+        with patch.object(linux.shutil, "which", return_value="udevadm"), \
+                patch.object(linux.subprocess, "run", return_value=result(
+                    "ID_CDROM_MEDIA=1\nID_FS_LABEL=DVDVIDEO\nID_FS_UUID=2011-05-03-12-00-00-00\n")):
+            d = linux.scan_drives()[0]
+        self.assertEqual(d["disc_label"], "DVDVIDEO")
+        self.assertEqual(d["disc_id"], "2011-05-03-12-00-00-00 31435392")
+
     def test_audio_cd_is_detected_without_opening_device(self):
         self.device("sr0")
         with patch.object(linux.shutil, "which", return_value="udevadm"), \

@@ -1188,6 +1188,7 @@ def plan_folder(folder: Path, rip_root: Path, tmdb: TMDB | None, lib: dict, cfg:
         plan = plan_movie(folder, disc, titles, label_info, tmdb, lib, cfg, warnings)
     plan.update({
         "status": "proposed", "disc_label": label, "disc_folder": str(folder),
+        "disc_id": disc.get("disc_id") or "",
         "planner_version": PLANNER_VERSION,
         "warnings": warnings, "search_query": label_info["query"],
     })

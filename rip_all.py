@@ -196,7 +196,7 @@ def windows_drives() -> list[dict] | None:
     drives are mid-rip. Returns None if PowerShell isn't available.
     """
     ps = ("Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=5' | "
-          "Select-Object DeviceID,VolumeName,Size | ConvertTo-Json -Compress")
+          "Select-Object DeviceID,VolumeName,VolumeSerialNumber,Size | ConvertTo-Json -Compress")
     try:
         r = subprocess.run(["powershell", "-NoProfile", "-Command", ps],
                            capture_output=True, text=True, timeout=60,
@@ -211,8 +211,81 @@ def windows_drives() -> list[dict] | None:
         "loaded": bool(d.get("Size")),  # Size is empty when no disc is readable
         "drive_name": "",
         "disc_label": d.get("VolumeName") or "",
+        "disc_id": volume_id(d.get("VolumeSerialNumber"), d.get("Size")),
         "device": (d.get("DeviceID") or "").rstrip("\\"),
     } for i, d in enumerate(data)]
+
+
+def volume_id(serial, size) -> str:
+    """A short id for the disc in a drive, from what the OS reports without reading the disc:
+    the volume's serial number (or creation time) and its size. Discs in a set often share
+    a label (many DVDs are just DVDVIDEO), but almost never both of these. '' when unknown."""
+    parts = [str(v).strip().replace(" ", "_") for v in (serial, size) if v not in (None, "")]
+    return " ".join(p for p in parts if p)
+
+
+def same_id(a: str, b: str) -> bool:
+    """Do two volume ids (volume_id) fit the same disc? An id the OS gave only part of (no
+    serial yet, say) fits a full one with the same size: only a real difference says no."""
+    pa, pb = set((a or "").split()), set((b or "").split())
+    return not pa or not pb or pa <= pb or pb <= pa
+
+
+def disc_key(drive: dict) -> str:
+    """What tells this disc from the one that was in the drive before: its label, plus its
+    volume id when the OS gives one (disc 1 and disc 2 of a set can share a label)."""
+    label = drive.get("disc_label") or ""
+    ident = drive.get("disc_id") or ""
+    return f"{label}|{ident}" if ident else label
+
+
+def same_key(a: str | None, b: str | None) -> bool:
+    """Do two disc_key values name the same disc?"""
+    if a is None or b is None:
+        return False
+    la, _, ia = a.partition("|")
+    lb, _, ib = b.partition("|")
+    return la == lb and same_id(ia, ib)
+
+
+def same_disc(folder: Path, drive: dict | None, info: dict | None = None) -> bool:
+    """Could this rip folder be of the disc in this drive? Only says no when the folder
+    recorded the disc's volume id (or fingerprint) and the disc in the drive has a different
+    one; older rips without either are taken to be the same disc, as before."""
+    if not drive:
+        return True
+    ident = drive.get("disc_id") or ""
+    if info is None:
+        try:
+            info = json.loads((folder / "disc_info.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            info = {}
+    if not info:  # an unfinished rip: started with disc_id.txt
+        try:
+            info = {"disc_id": (folder / "disc_id.txt").read_text(encoding="utf-8").strip()}
+        except OSError:
+            return True
+    if ident and info.get("disc_id"):
+        return same_id(info["disc_id"], ident)
+    if info.get("content_hash") and not drive.get("audio"):
+        fp = drive_fingerprint(drive)
+        if fp:
+            return info["content_hash"] in (fp.get("content_hash"), fp.get("legacy_hash"))
+    return True
+
+
+def drive_fingerprint(drive: dict) -> dict | None:
+    """The disc's TheDiscDB fingerprint (file sizes on the disc), worked out once per drive dict."""
+    if "_fingerprint" not in drive:
+        fp = None
+        try:
+            import discdb
+            root = discdb.mounted_root(drive["device"])
+            fp = discdb.fingerprint(root) if root else None
+        except Exception:
+            fp = None
+        drive["_fingerprint"] = fp
+    return drive["_fingerprint"]
 
 
 _LINUX_AUDIO_DRIVES: dict[str, dict] = {}
@@ -425,13 +498,15 @@ def claim_new_file(out_dir: Path, t: dict, since: float, disc: dict) -> None:
             log(f"title {t['title_id']}: couldn't rename {new[0].name} ({exc})")
 
 
-def partial_rip(cfg: dict, label: str) -> Path | None:
-    """An unfinished rip of this disc (no disc_info.json yet, nothing written for 10 minutes)."""
+def partial_rip(cfg: dict, label: str, drive: dict | None = None) -> Path | None:
+    """An unfinished rip of this disc (no disc_info.json yet, nothing written for 10 minutes).
+    A folder started for another disc with the same label (disc 1 of the set) is left alone."""
     root, prefix = Path(cfg["output_root"]), safe_folder_name(label) + "__"
     try:
         for d in sorted(root.iterdir(), reverse=True):
             if (d.is_dir() and d.name.startswith(prefix) and not (d / "disc_info.json").exists()
-                    and ((d / "makemkv_info.txt").exists() or (d / "rip").is_dir())):  # rip/ = music CD
+                    and ((d / "makemkv_info.txt").exists() or (d / "rip").is_dir())  # rip/ = music CD
+                    and same_disc(d, drive, {})):
                 newest = max([f.stat().st_mtime for f in [*d.iterdir(), *d.glob("rip/*")]] or [0])
                 if time.time() - newest > 600:
                     return d
@@ -712,9 +787,11 @@ def rip_disc(cfg: dict, drive: dict) -> dict:
         return music.rip_cd(cfg, drive)
     device, label = drive["device"], drive["disc_label"]
     started = dt.datetime.now()
-    resume = partial_rip(cfg, label)
+    resume = partial_rip(cfg, label, drive)
     out_dir = resume or Path(cfg["output_root"]) / f"{safe_folder_name(label)}__{started:%Y%m%d-%H%M%S}"
     paths.make_folder(out_dir, "this disc's rip folder")
+    if drive.get("disc_id") and not resume:  # so a resume picks this folder only for this disc
+        (out_dir / "disc_id.txt").write_text(drive["disc_id"], encoding="utf-8")
     src = makemkv_source(drive)
     min_len = str(int(cfg["min_length_seconds"]))
     log(f"{device} [{label}] scanning disc -> {out_dir}")
@@ -785,6 +862,7 @@ def rip_disc(cfg: dict, drive: dict) -> dict:
         "drive": device,
         "drive_name": drive["drive_name"],
         "disc_label": label,
+        "disc_id": drive.get("disc_id") or "",
         "ripped_at": started.isoformat(timespec="seconds"),
         "min_length_seconds": int(min_len),
     })
@@ -1090,11 +1168,12 @@ def cancel(device: str) -> bool:
     return True
 
 
-def already_ripped(cfg: dict, label: str) -> str:
+def already_ripped(cfg: dict, label: str, drive: dict | None = None) -> str:
     """Folder name of an earlier rip of this disc that's waiting for review (or filed), else ''.
 
     A rip that saved nothing (the drive dropped out, every title failed) doesn't count, so
-    putting the disc back in rips it again instead of saying it's already done.
+    putting the disc back in rips it again instead of saying it's already done. Neither does
+    a rip of another disc with the same label (disc 1 when disc 2 is in the drive).
     """
     root = Path(cfg["output_root"])
     prefix = safe_folder_name(label) + "__"
@@ -1102,7 +1181,7 @@ def already_ripped(cfg: dict, label: str) -> str:
         try:
             for d in base.iterdir():
                 if d.is_dir() and d.name.startswith(prefix) and (d / "disc_info.json").exists():
-                    if saved_nothing(d):
+                    if saved_nothing(d) or not same_disc(d, drive):
                         continue
                     return d.name
         except OSError:
@@ -1144,8 +1223,9 @@ def rip_loaded(cfg: dict, busy: set[str], finished: dict[str, str],
 
     Drives being ripped by another window (fresh lock file) are left alone.
 
-    `finished` remembers which disc each drive last ripped, so a disc that
-    didn't eject isn't ripped twice. It's cleared once the drive is empty.
+    `finished` remembers which disc each drive last ripped (its disc_key), so a disc that
+    didn't eject isn't ripped twice. It's cleared once the drive is empty, and a different
+    disc with the same label doesn't match it.
     """
     threads = []
     def report(d, state, message):
@@ -1163,13 +1243,14 @@ def rip_loaded(cfg: dict, busy: set[str], finished: dict[str, str],
             STATUS[dev] = {"label": d["disc_label"], "state": "error", "message": d["access_error"]}
             report(d, "failed", d["access_error"])
             continue
-        if dev in busy or finished.get(dev) == d["disc_label"]:
+        key = disc_key(d)
+        if dev in busy or same_key(finished.get(dev), key):
             report(d, "skipped", "Already ripping." if dev in busy else "Already handled; use Rip again to retry.")
             continue
         forced = force is not None and dev in force
         checks = None if forced else skip
-        if not forced and already_ripped(cfg, d["disc_label"]):  # still in the drive while you review it
-            finished[dev] = d["disc_label"]
+        if not forced and already_ripped(cfg, d["disc_label"], d):  # still in the drive while you review it
+            finished[dev] = key
             report(d, "skipped", "Already ripped; open Review or use Rip again.")
             continue
         short = low_space(cfg, d)
@@ -1185,20 +1266,20 @@ def rip_loaded(cfg: dict, busy: set[str], finished: dict[str, str],
         if same_disc_elsewhere(cfg, d, busy):
             # a busy drive can briefly lose its letter and show up again as \\Device\\CdRom0:
             # that's the same disc, already being ripped, not a new drive
-            if finished.get(dev) != d["disc_label"]:
+            if not same_key(finished.get(dev), key):
                 log(f"{dev} [{d['disc_label']}] is the disc already being ripped in another drive, skipping.")
-            finished[dev] = d["disc_label"]
+            finished[dev] = key
             report(d, "skipped", "This disc is already ripping in another drive.")
             continue
         lock = acquire_lock(cfg, d)
         if lock is None:
             if notify_locked:
                 log(f"{dev} [{d['disc_label']}] is already being ripped by another window, skipping.")
-            finished[dev] = d["disc_label"]
+            finished[dev] = key
             report(d, "skipped", "Already ripping in another window.")
             continue
         busy.add(dev)
-        finished[dev] = d["disc_label"]
+        finished[dev] = key
 
         def worker(drive=d, lock=lock, checks=checks):
             stop = threading.Event()
