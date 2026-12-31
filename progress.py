@@ -263,6 +263,8 @@ def poster(tmdb, kind: str, tmdb_id: str, season=None) -> dict:
     if not _POSTERS:
         try:
             _POSTERS.update(json.loads(POSTER_CACHE.read_text(encoding="utf-8")))
+        except FileNotFoundError:
+            pass  # Nothing saved yet, which is normal on a new install.
         except Exception as exc:
             applog.warn("progress.poster", "poster cache file is unreadable, starting a new one",
                         once=True, path=POSTER_CACHE, error=exc)
@@ -303,6 +305,8 @@ def _season_cache() -> dict:
     if not _SEASONS:
         try:
             _SEASONS.update(json.loads(SEASON_CACHE.read_text(encoding="utf-8")))
+        except FileNotFoundError:
+            pass  # Nothing saved yet, which is normal on a new install.
         except Exception as exc:
             applog.warn("progress._season_cache", "season cache file is unreadable, starting a new one",
                         once=True, path=SEASON_CACHE, error=exc)
