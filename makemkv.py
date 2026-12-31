@@ -7,6 +7,7 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
+import applog
 
 # MakeMKV attribute ids (from makemkvcon's robot-mode "-r" output)
 AP_NAME = 2
@@ -163,12 +164,15 @@ def end_with_us(proc: subprocess.Popen) -> None:
             info.Basic.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
             if not job or not k32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):
                 _JOB = 0
+                applog.warn("makemkv.end_with_us", "Windows refused the job object, so MakeMKV may keep running if Shelfrip crashes",
+                            once=True, error_code=ctypes.GetLastError() if hasattr(ctypes, "GetLastError") else "")
                 return
             _JOB = job  # the handle stays open while we run; Windows closes it (and the job) when we exit
         if _JOB:
             k32.AssignProcessToJobObject(_JOB, ctypes.c_void_p(int(proc._handle)))  # type: ignore[attr-defined]
-    except Exception:
-        pass
+    except Exception as exc:
+        applog.warn("makemkv.end_with_us", "could not tie MakeMKV to Shelfrip, so it may keep running if Shelfrip crashes",
+                    once=True, error=exc)
 
 
 SAVE_PHASES = {5024, 5017}  # PRGT "Saving all titles to MKV files" / PRGC "Saving to MKV file"

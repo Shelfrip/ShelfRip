@@ -85,8 +85,10 @@ class Notifications(unittest.TestCase):
             with self.subTest(error=type(error).__name__), \
                     patch("sys.stdout") as stdout, patch("sys.stderr") as stderr:
                 self.send({"brrr_notify_url": WEBHOOK}, error=error).assert_called_once()
-                stdout.write.assert_not_called()
-                stderr.write.assert_not_called()
+                # The Failure Is Logged As A Warning, But Never With The Secret Webhook
+                written = "".join(str(c.args[0]) for out in (stdout, stderr) for c in out.write.call_args_list)
+                self.assertIn("brrr notification failed", written)
+                self.assertNotIn(WEBHOOK, written)
 
     def test_delivery_does_not_block_the_caller(self):
         entered, release, finished = threading.Event(), threading.Event(), threading.Event()
