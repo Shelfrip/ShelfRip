@@ -263,7 +263,7 @@ def nfo_tmdb_lookup(path: Path) -> tuple[str, str]:
     others, bad = [], []
     if root is not None:
         found = []
-        for el in root.iter():
+        for el in root:  # not deeper: <actor> and <set> can hold a <tmdbid> of their own
             tag = str(el.tag).split("}")[-1].lower()
             if tag == "uniqueid":
                 kind = (el.get("type") or "").strip().lower()
@@ -289,6 +289,7 @@ def nfo_tmdb_lookup(path: Path) -> tuple[str, str]:
     if m:
         return m.group(1), ""
     if root is None:
+        text = re.sub(r"<(actor|director|credits|producer|set)\b.*?</\1>", "", text, flags=re.I | re.S)
         m = (re.search(r"<uniqueid[^>]*type\s*=\s*[\"']tmdb[\"'][^>]*>\s*(\d{1,10})\s*<", text, re.I)
              or re.search(r"<tmdbid>\s*(\d{1,10})\s*<", text, re.I))
         if m:

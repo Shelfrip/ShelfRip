@@ -38,6 +38,14 @@ class NfoTmdbIdTests(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(self.read(text), ('615', ''))
 
+    def test_an_actors_id_is_not_the_shows(self):
+        actor = '<actor><name>A</name><tmdbid>1234</tmdbid></actor>'
+        self.assertEqual(self.read(f'<tvshow><uniqueid type="tvdb">73871</uniqueid>{actor}</tvshow>'),
+                         ('', 'tvshow.nfo has no TMDB ID, only TheTVDB 73871'))
+        self.assertEqual(self.read(f'<tvshow>{actor}<tmdbid>615</tmdbid></tvshow>'), ('615', ''))
+        self.assertEqual(self.read(f'<tvshow><title>Tom & Jerry</title>{actor}</tvshow>')[0], '')
+        self.assertEqual(self.read(f'<tvshow><title>Tom & Jerry</title>{actor}<tmdbid>615</tmdbid></tvshow>'), ('615', ''))
+
     def test_bom(self):
         self.assertEqual(self.read('<tvshow><tmdbid>615</tmdbid></tvshow>', 'utf-8-sig'), ('615', ''))
 
