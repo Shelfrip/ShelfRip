@@ -521,7 +521,10 @@ def plan_movie(folder: Path, disc: dict, titles: list[dict], label_info: dict,
         queries.append(parse_label(disc_name)["query"])
     queries.append(label_info["query"])
     candidates: list[dict] = []
-    if tmdb and label_info.get("force_id"):
+    manual = label_info.get("manual")
+    if manual is not None:
+        pass  # named by hand: nothing to look up
+    elif tmdb and label_info.get("force_id"):
         candidates = [tmdb.movie(int(label_info["force_id"]))]
     elif tmdb:
         for q in dict.fromkeys(q for q in queries if q):
@@ -572,8 +575,10 @@ def plan_movie(folder: Path, disc: dict, titles: list[dict], label_info: dict,
         scored.sort(key=lambda x: (x[0] > 6, x[1] if x[0] <= 6 else x[0]))
         candidates = [dict(s[2], runtime=s[3]) for s in scored]
     match = candidates[0] if candidates else None
-    if not match:
-        warnings.append("No TMDB match found. Set the title on the review page.")
+    if manual is not None:
+        title, year, tid = label_info["query"], manual["year"], ""
+    elif not match:
+        warnings.append("No TMDB match found. Pick the right one on Review, or name it yourself if it isn't on TMDB.")
         title, year, tid = label_info["query"] or disc.get("disc_label", "Unknown"), "", ""
     else:
         title, year, tid = match["title"], year_of(match.get("release_date")), str(match["id"])
@@ -658,6 +663,7 @@ def plan_movie(folder: Path, disc: dict, titles: list[dict], label_info: dict,
         "format": fmt_folder, "library_dir": movie_dir, "items": items,
         **({"bonus_disc": True} if bonus else {}),
         **({"match_source": checked} if checked else {}),
+        **({"match_source": "named by hand (not on TMDB)"} if manual is not None else {}),
         "tmdb_candidates": [{"id": c["id"], "title": c.get("title"), "year": year_of(c.get("release_date")),
                              "runtime": c.get("runtime")} for c in candidates[:6]],
     }
@@ -673,6 +679,7 @@ def plan_tv(folder: Path, rip_root: Path, disc: dict, titles: list[dict], label_
 
     # identify the show
     candidates: list[dict] = []
+    manual = label_info.get("manual")
     if label_info.get("force_id"):
         fid = str(label_info["force_id"])
         lib_show = next((s for s in lib["shows"] if s["id_src"] == "tmdb" and s["id"] == fid), None)
@@ -686,6 +693,12 @@ def plan_tv(folder: Path, rip_root: Path, disc: dict, titles: list[dict], label_
         title, year, tid = lib_show["title"], lib_show["year"], ""
         show_dir_name = lib_show["folder_name"]
         source = "existing library folder"
+    elif manual is not None:
+        title, year, tid = label_info["query"], manual["year"], ""
+        show_dir_name = fs_safe(f"{title} ({year})" if year else title)
+        source = "named by hand (not on TMDB)"
+        warnings.append("Named by hand, with no TMDB entry: the episodes are numbered in order but have no titles. "
+                        "Type their names in if you want them.")
     else:
         if tmdb and not candidates:
             q = label_info["query"]
@@ -698,7 +711,7 @@ def plan_tv(folder: Path, rip_root: Path, disc: dict, titles: list[dict], label_
             title, year, tid = c["name"], year_of(c.get("first_air_date")), str(c["id"])
         else:
             title, year, tid = label_info["query"] or "Unknown Show", "", ""
-            warnings.append("No TMDB match found. Set the show on the review page.")
+            warnings.append("No TMDB match found. Pick the right one on Review, or name it yourself if it isn't on TMDB.")
         id_tag = naming.id_tag(cfg, tid)
         show_dir_name = fs_safe(f"{title} ({year})" if year else title) + (f" {id_tag}" if id_tag else "")
         source = "TMDB search"
@@ -756,7 +769,10 @@ def plan_tv(folder: Path, rip_root: Path, disc: dict, titles: list[dict], label_
                         f"{len(maze_eps)}. The two may number episodes differently, so check against the disc case.")
 
     # which titles are episodes?
-    longs = [t for t in titles if t["duration_seconds"] >= 10 * 60]
+    # Episodes run 10 minutes or more. A show named by hand is often a collection of old shorts
+    # (6-minute cartoons, issue #112), so there anything from 3 minutes can be an episode.
+    shortest = 3 * 60 if manual is not None else 10 * 60
+    longs = [t for t in titles if t["duration_seconds"] >= shortest]
     total_long = sum(t["duration_seconds"] for t in longs)
     play_all = set()
     for t in longs:
@@ -802,7 +818,7 @@ def plan_tv(folder: Path, rip_root: Path, disc: dict, titles: list[dict], label_
     episode_titles, items, notes, odd = [], [], {}, {}
     for t in sorted(titles, key=lambda t: t["title_id"]):
         d = t["duration_seconds"]
-        if d < 10 * 60 or not typical:
+        if d < shortest or not typical:
             continue
         if t["output_file"] in play_all:
             notes[t["output_file"]] = "'Play All' title: same as the episodes combined"
@@ -1115,7 +1131,8 @@ def skip_scenes(plan: dict, titles: list[dict]) -> None:
 
 def plan_folder(folder: Path, rip_root: Path, tmdb: TMDB | None, lib: dict, cfg: dict,
                 override: dict | None = None) -> dict | None:
-    """override (from the review page): {"kind": "movie"|"tv", "tmdb_id": "123", "season": 2}"""
+    """override (from the review page): {"kind": "movie"|"tv", "tmdb_id": "123", "season": 2}. A disc that
+    isn't on TMDB is named as typed: {"kind": "tv", "title": "Old Cartoons", "year": "1950", "season": 1}."""
     info_path = folder / "disc_info.json"
     if not info_path.exists():
         return None
@@ -1133,6 +1150,14 @@ def plan_folder(folder: Path, rip_root: Path, tmdb: TMDB | None, lib: dict, cfg:
         label_info["force_id"] = str(override["tmdb_id"])
     if override.get("season"):
         label_info["season"] = int(override["season"])
+    if override.get("kind") in ("movie", "tv") and str(override.get("title") or "").strip() and not override.get("tmdb_id"):
+        # named by hand (not on TMDB): use that name, look nothing up, and file in its own folder
+        # (or the library's folder of that name, so the next disc of the set goes with it)
+        label_info["query"] = re.sub(r"\s+", " ", str(override["title"])).strip()
+        label_info["manual"] = {"year": re.sub(r"\D", "", str(override.get("year") or ""))[:4]}
+        lib_show = library_show_match(lib, label_info["query"]) if override["kind"] == "tv" else None
+        if lib_show and lib_show["norm"] != norm(label_info["query"]):
+            lib_show = None  # 'Old Cartoons Vol 2' is its own show, not 'Old Cartoons'
 
     # recognise the disc before guessing: TheDiscDB, then labels you've filed before
     known, known_source = None, ""
