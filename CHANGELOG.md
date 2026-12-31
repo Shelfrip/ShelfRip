@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.4.0](https://github.com/Shelfrip/ShelfRip/compare/v1.3.0...v1.4.0) (2026-12-31)
+
+
+### Features
+
+* hide drives you never rip from ([#132](https://github.com/Shelfrip/ShelfRip/issues/132)) ([2714165](https://github.com/Shelfrip/ShelfRip/commit/2714165b676b2e400b6ff9ab520542fbe0ae0faa))
+* keep or skip every title at once in Review ([#131](https://github.com/Shelfrip/ShelfRip/issues/131)) ([8eb96f6](https://github.com/Shelfrip/ShelfRip/commit/8eb96f6448328117911a1942f182557f882f1965))
+* show read error kinds on damaged discs and an opt-in early-stop limit ([#129](https://github.com/Shelfrip/ShelfRip/issues/129)) ([4b4b951](https://github.com/Shelfrip/ShelfRip/commit/4b4b951cccda8742c0d9aaff2c4cfdc569b94ba7))
+
+
+### Bug Fixes
+
+* keep open sections and scroll position when screens refresh ([#116](https://github.com/Shelfrip/ShelfRip/issues/116)) ([780c9d2](https://github.com/Shelfrip/ShelfRip/commit/780c9d24b6ebf761e242f1a2cedc9824e23553a8))
+* let discs that aren't on TMDB be named by hand as a TV show or movie ([#125](https://github.com/Shelfrip/ShelfRip/issues/125)) ([87e608d](https://github.com/Shelfrip/ShelfRip/commit/87e608d16ea9ec993276fbb9f8083793bab29311))
+* log errors Shelfrip used to swallow silently ([#120](https://github.com/Shelfrip/ShelfRip/issues/120)) ([fa21f40](https://github.com/Shelfrip/ShelfRip/commit/fa21f40462f78b03905b60fbc022d5ec864d3e1f))
+* read TMDB IDs from more NFO layouts and say why one is missing ([#124](https://github.com/Shelfrip/ShelfRip/issues/124)) ([b430f0e](https://github.com/Shelfrip/ShelfRip/commit/b430f0e0939b527d907d7201333d5945ef78e7df))
+* tell apart discs of a set that share a volume label ([#126](https://github.com/Shelfrip/ShelfRip/issues/126)) ([ccc3f7e](https://github.com/Shelfrip/ShelfRip/commit/ccc3f7edce2560c32db9f25d663d73405a3a28b5))
+* unticked titles aren't failures; DVD titles match across rips a few KB apart ([#128](https://github.com/Shelfrip/ShelfRip/issues/128)) ([08cba63](https://github.com/Shelfrip/ShelfRip/commit/08cba636266d18272037198c2a3eee63c6d79fbd))
+
 ## [1.3.0](https://github.com/Shelfrip/ShelfRip/compare/v1.2.0...v1.3.0) (2026-12-20)
 
 
