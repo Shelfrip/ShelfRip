@@ -335,6 +335,7 @@ dialog.disc .fb .chk{display:flex;gap:8px;align-items:center;color:var(--ink)}
 /* Keep filenames intact and let each review item use the available width. */
 .review-table td.src{min-width:115px;max-width:none;overflow-wrap:normal;word-break:normal}
 .review-table td.name{width:100%;min-width:220px}
+.bulk{padding:10px 20px;border-bottom:1px solid var(--line);color:var(--muted);font-size:13px}
 .destination summary{cursor:pointer;overflow-wrap:anywhere}
 .full-path{display:block;padding:6px 0;user-select:all}
 .aud summary{cursor:pointer;padding:5px 0}
@@ -1035,6 +1036,32 @@ function destinationLine(path){
   const leaf = String(path).split(/[\\/]/).pop();
   return `<details class="destination"><summary>${esc(leaf)}</summary><span class="full-path">${esc(path)}</span></details>`;
 }
+// Keep or Skip every title at once. Undo puts back the choices from before the first of those clicks;
+// it belongs to this list of titles, so naming the disc again (a new list) drops it.
+const BULK_UNDO = new WeakMap();
+function setAll(p, action){
+  if (!BULK_UNDO.has(p.items)) BULK_UNDO.set(p.items, p.items.map(it => it.action));
+  p.items.forEach(it => { it.action = action; });
+}
+function undoAll(p){
+  const was = BULK_UNDO.get(p.items) || [];
+  p.items.forEach((it, j) => { it.action = was[j] || it.action; });
+  BULK_UNDO.delete(p.items);
+}
+function bulkBar(p){
+  const n = p.items.length, kept = p.items.filter(it => it.action === "move").length;
+  if (n < 2) return "";
+  return `<div class="row bulk"><span>Keeping ${kept} of ${n} ${p.kind === "music" ? "tracks" : "titles"}</span>
+    <button class="bulkb" data-v="move" ${kept === n ? "disabled" : ""} title="Set every title to Keep, including the ones Shelfrip skipped">Keep all</button>
+    <button class="bulkb" data-v="skip" ${p.items.every(it => it.action === "skip") ? "disabled" : ""} title="Set every title to Skip, then Keep just the ones you want">Skip all</button>
+    ${BULK_UNDO.has(p.items) ? `<button class="bulkb" data-v="undo" title="Go back to your choices from before Keep all or Skip all">Undo</button>` : ""}</div>`;
+}
+const nothingKept = p => `Everything on this disc is set to Skip. File it anyway? Nothing goes into ${SERVER_NAME}, and the whole rip of ${p.album || p.disc_label} is deleted from ${LIB_RIPPED}.`;
+function wireKeep(el, p, rerender){
+  const held = fn => () => { el.dispatchEvent(new Event("change")); fn(); rerender(); };  // it waits for you, not auto-filed
+  el.querySelectorAll(".actb").forEach(b => b.onclick = held(() => { BULK_UNDO.delete(p.items); p.items[b.dataset.j].action = b.dataset.v; }));
+  el.querySelectorAll(".bulkb").forEach(b => b.onclick = held(() => b.dataset.v === "undo" ? undoAll(p) : setAll(p, b.dataset.v)));
+}
 function card(p, i){
   const job = p.job;
   if (job && job.state === "done" && job.current !== "Discarded") return `<section class="celebrate" id="c${i}">
@@ -1120,6 +1147,7 @@ function card(p, i){
           <button class="renum" title="Number the episodes in order from the first episode, with ${p.metadata_provider === 'tvdb' ? 'TheTVDB' : p.metadata_provider === 'anidb' ? 'AniDB' : 'TMDB'} titles">Renumber</button>` : ""}
       </div>
     </div>
+    ${bulkBar(p)}
     <div class="tablewrap review-table"><table>
       <thead><tr><th></th><th>Length</th><th></th><th>Type</th><th>Name in ${SERVER_NAME}</th><th class="src">Ripped file</th></tr></thead>
       <tbody>${rows}</tbody></table></div>
@@ -1220,6 +1248,7 @@ function musicCard(p, i){
       <div class="sub dest adir" style="font-size:12px">${esc(albumDir(p))}</div>
       ${(p.accuraterip||[]).length ? `<details style="font-size:12px"><summary>AccurateRip</summary>${p.accuraterip.map(esc).join("<br>")}</details>` : ""}
     </div>
+    ${bulkBar(p)}
     <div class="tablewrap"><table>
       <thead><tr><th></th><th>#</th><th>Length</th><th></th><th>Title</th><th ${showArtist ? "" : 'style="display:none"'}>Track artist</th></tr></thead>
       <tbody>${rows}</tbody></table></div>
@@ -1241,7 +1270,7 @@ function wireMusic(p, i, msg, rerender){
   const refreshDest = () => { $(".adir", el).textContent = albumDir(p);
     el.querySelectorAll(".ttl").forEach(n => { const it = p.items[n.dataset.j]; const d = n.parentElement.querySelector(".dest"); if (d && it.action !== "skip") d.textContent = trackFile(p, it); }); };
   el.querySelectorAll(".play").forEach(b => b.onclick = () => api("/api/play", {folder:p.folder, source:p.items[b.dataset.j].source}).catch(e => msg.textContent = e.message));
-  el.querySelectorAll(".actb").forEach(b => b.onclick = () => { el.dispatchEvent(new Event("change")); p.items[b.dataset.j].action = b.dataset.v; rerender(); });
+  wireKeep(el, p, rerender);
   el.querySelectorAll(".ttl").forEach(n => n.oninput = () => { p.items[n.dataset.j].title = n.value; refreshDest(); });
   el.querySelectorAll(".art").forEach(n => n.oninput = () => { p.items[n.dataset.j].artist = n.value; });
   $(".aart", el).oninput = e => { const old = p.album_artist; p.album_artist = e.target.value;
@@ -1266,7 +1295,7 @@ function wireMusic(p, i, msg, rerender){
   $(".save", el).onclick = async () => { await api("/api/save", {folder:p.folder, plan:p}); msg.textContent = "Saved."; };
   $(".file", el).onclick = async () => {
     const keep = p.items.filter(it => it.action === "move").length;
-    if (!confirm(`Copy ${keep} track(s) into ${albumDir(p)}?`)) return;
+    if (!confirm(keep ? `Copy ${keep} track(s) into ${albumDir(p)}?` : nothingKept(p))) return;
     const j = await api("/api/file", {folder:p.folder, plan:p});
     if (j.problems){ const m2 = $(".msg", $("#c"+i)) || msg; m2.innerHTML = `<span class="err">${j.problems.map(esc).join("<br>")}</span>`; return; }
     p.job = {state:"running", current:"starting", done_bytes:0, total_bytes:0}; redraw(i);
@@ -1307,7 +1336,7 @@ function wire(p, i){
   if (p.kind === "music") return wireMusic(p, i, msg, rerender);
   wireDiscNumber(el,p,msg,rerender);
   el.querySelectorAll(".play").forEach(b => b.onclick = () => api("/api/play", {folder:p.folder, source:p.items[b.dataset.j].source}).catch(e => msg.textContent = e.message));
-  el.querySelectorAll(".actb").forEach(b => b.onclick = () => { el.dispatchEvent(new Event("change")); p.items[b.dataset.j].action = b.dataset.v; rerender(); });
+  wireKeep(el, p, rerender);
   el.querySelectorAll(".typ").forEach(s => s.onchange = () => { setType(p, p.items[s.dataset.j], s.value); rerender(); });
   el.querySelectorAll(".att").forEach(s => s.onchange = () => { const it = p.items[s.dataset.j]; it.attach = s.value; if (s.value !== "episode") delete it.attach_to; rerender(); });
   el.querySelectorAll(".atte").forEach(s => s.onchange = () => { p.items[s.dataset.j].attach_to = s.value; rerender(); });
@@ -1512,7 +1541,8 @@ function wire(p, i){
     const keep = p.items.reduce((s, it) => s + filesOf(it), 0);
     const enc = p.items.filter(it => it.action === "move" && hbOn(it)).length;
     if (!confirmDialogue(p)) return;
-    if (!confirm(`Move ${keep} file(s) into ${LIBS.length > 1 ? libName(p) + " (" + libRoot(p) + ")" : LIB}?` + (enc ? `\n\nHandBrake re-encodes ${enc} of them first with your "${HB.preset}" preset, which can take a while.` : ""))) return;
+    if (!keep && !confirm(nothingKept(p))) return;
+    if (keep && !confirm(`Move ${keep} file(s) into ${LIBS.length > 1 ? libName(p) + " (" + libRoot(p) + ")" : LIB}?` + (enc ? `\n\nHandBrake re-encodes ${enc} of them first with your "${HB.preset}" preset, which can take a while.` : ""))) return;
     const j = await api("/api/file", {folder:p.folder, plan:p});
     if (j.problems){ if (j.plan){ discs[i] = Object.assign(j.plan, {job: p.job}); p = discs[i]; rerender(); }
       const m2 = $(".msg", $("#c"+i)) || msg;
