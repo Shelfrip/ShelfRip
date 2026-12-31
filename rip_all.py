@@ -93,6 +93,7 @@ print_lock = threading.Lock()
 # Live state for the Shelfrip app (app.py): recent log lines, what each drive is doing,
 # the running MakeMKV processes (so a rip can be cancelled) and callbacks run after each rip.
 from collections import deque
+import applog
 LOG_LINES: deque = deque(maxlen=300)
 STATUS: dict[str, dict] = {}
 PROCS: dict[str, subprocess.Popen] = {}
@@ -118,6 +119,10 @@ def log(msg: str) -> None:
             print(line, flush=True)
         except (OSError, ValueError):  # no console (pythonw)
             pass
+
+
+# Send Warnings From Every Module To This Log
+applog.SINK = log
 
 
 class SetupError(Exception):
@@ -186,9 +191,10 @@ def find_makemkv(cfg: dict) -> str | None:
 
 def run_makemkv(cfg: dict, args: list[str], logfile: Path | None = None,
                 on_progress=None, device: str = "", on_phase=None, timeout: float = 0,
-                dvd_mode: str = "") -> tuple[int, str]:
+                on_line=None, dvd_mode: str = "") -> tuple[int, str]:
     return makemkv.run_makemkv(cfg, args, logfile, on_progress, device, on_phase, timeout,
-                               processes_by_device=PROCS, attach_process=end_with_us, dvd_mode=dvd_mode)
+                               processes_by_device=PROCS, attach_process=end_with_us, on_line=on_line,
+                               dvd_mode=dvd_mode)
 
 
 def windows_drives() -> list[dict] | None:
@@ -198,7 +204,7 @@ def windows_drives() -> list[dict] | None:
     drives are mid-rip. Returns None if PowerShell isn't available.
     """
     ps = ("Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=5' | "
-          "Select-Object DeviceID,VolumeName,Size | ConvertTo-Json -Compress")
+          "Select-Object DeviceID,VolumeName,VolumeSerialNumber,Size | ConvertTo-Json -Compress")
     try:
         r = subprocess.run(["powershell", "-NoProfile", "-Command", ps],
                            capture_output=True, text=True, timeout=60,
@@ -213,8 +219,81 @@ def windows_drives() -> list[dict] | None:
         "loaded": bool(d.get("Size")),  # Size is empty when no disc is readable
         "drive_name": "",
         "disc_label": d.get("VolumeName") or "",
+        "disc_id": volume_id(d.get("VolumeSerialNumber"), d.get("Size")),
         "device": (d.get("DeviceID") or "").rstrip("\\"),
     } for i, d in enumerate(data)]
+
+
+def volume_id(serial, size) -> str:
+    """A short id for the disc in a drive, from what the OS reports without reading the disc:
+    the volume's serial number (or creation time) and its size. Discs in a set often share
+    a label (many DVDs are just DVDVIDEO), but almost never both of these. '' when unknown."""
+    parts = [str(v).strip().replace(" ", "_") for v in (serial, size) if v not in (None, "")]
+    return " ".join(p for p in parts if p)
+
+
+def same_id(a: str, b: str) -> bool:
+    """Do two volume ids (volume_id) fit the same disc? An id the OS gave only part of (no
+    serial yet, say) fits a full one with the same size: only a real difference says no."""
+    pa, pb = set((a or "").split()), set((b or "").split())
+    return not pa or not pb or pa <= pb or pb <= pa
+
+
+def disc_key(drive: dict) -> str:
+    """What tells this disc from the one that was in the drive before: its label, plus its
+    volume id when the OS gives one (disc 1 and disc 2 of a set can share a label)."""
+    label = drive.get("disc_label") or ""
+    ident = drive.get("disc_id") or ""
+    return f"{label}|{ident}" if ident else label
+
+
+def same_key(a: str | None, b: str | None) -> bool:
+    """Do two disc_key values name the same disc?"""
+    if a is None or b is None:
+        return False
+    la, _, ia = a.partition("|")
+    lb, _, ib = b.partition("|")
+    return la == lb and same_id(ia, ib)
+
+
+def same_disc(folder: Path, drive: dict | None, info: dict | None = None) -> bool:
+    """Could this rip folder be of the disc in this drive? Only says no when the folder
+    recorded the disc's volume id (or fingerprint) and the disc in the drive has a different
+    one; older rips without either are taken to be the same disc, as before."""
+    if not drive:
+        return True
+    ident = drive.get("disc_id") or ""
+    if info is None:
+        try:
+            info = json.loads((folder / "disc_info.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            info = {}
+    if not info:  # an unfinished rip: started with disc_id.txt
+        try:
+            info = {"disc_id": (folder / "disc_id.txt").read_text(encoding="utf-8").strip()}
+        except OSError:
+            return True
+    if ident and info.get("disc_id"):
+        return same_id(info["disc_id"], ident)
+    if info.get("content_hash") and not drive.get("audio"):
+        fp = drive_fingerprint(drive)
+        if fp:
+            return info["content_hash"] in (fp.get("content_hash"), fp.get("legacy_hash"))
+    return True
+
+
+def drive_fingerprint(drive: dict) -> dict | None:
+    """The disc's TheDiscDB fingerprint (file sizes on the disc), worked out once per drive dict."""
+    if "_fingerprint" not in drive:
+        fp = None
+        try:
+            import discdb
+            root = discdb.mounted_root(drive["device"])
+            fp = discdb.fingerprint(root) if root else None
+        except Exception:
+            fp = None
+        drive["_fingerprint"] = fp
+    return drive["_fingerprint"]
 
 
 _LINUX_AUDIO_DRIVES: dict[str, dict] = {}
@@ -427,13 +506,15 @@ def claim_new_file(out_dir: Path, t: dict, since: float, disc: dict) -> None:
             log(f"title {t['title_id']}: couldn't rename {new[0].name} ({exc})")
 
 
-def partial_rip(cfg: dict, label: str) -> Path | None:
-    """An unfinished rip of this disc (no disc_info.json yet, nothing written for 10 minutes)."""
+def partial_rip(cfg: dict, label: str, drive: dict | None = None) -> Path | None:
+    """An unfinished rip of this disc (no disc_info.json yet, nothing written for 10 minutes).
+    A folder started for another disc with the same label (disc 1 of the set) is left alone."""
     root, prefix = Path(cfg["output_root"]), safe_folder_name(label) + "__"
     try:
         for d in sorted(root.iterdir(), reverse=True):
             if (d.is_dir() and d.name.startswith(prefix) and not (d / "disc_info.json").exists()
-                    and ((d / "makemkv_info.txt").exists() or (d / "rip").is_dir())):  # rip/ = music CD
+                    and ((d / "makemkv_info.txt").exists() or (d / "rip").is_dir())  # rip/ = music CD
+                    and same_disc(d, drive, {})):
                 newest = max([f.stat().st_mtime for f in [*d.iterdir(), *d.glob("rip/*")]] or [0])
                 if time.time() - newest > 600:
                     return d
@@ -479,8 +560,9 @@ def title_complete(cfg: dict, path: Path, title: dict) -> bool:
                 # A rip cut short by a read error is minutes short. A few seconds either way is normal
                 # (DVD lengths are rounded, cells get trimmed), and retrying those wasted a full re-read.
                 return got >= want - max(10, 0.02 * want)
-        except Exception:
-            pass
+        except Exception as exc:
+            applog.warn("rip_all.title_complete", "could not compare the rip length with the disc, checking file size instead",
+                        file=path, error=exc)
     want = title.get("size_bytes") or 0
     # Only used without MKVToolNix. MakeMKV's estimate can be several percent high, and a 3% margin
     # re-read whole discs for nothing (tester reports, PR #12); a rip cut short by a read error is
@@ -526,8 +608,9 @@ def wait_for_picks(device: str, label: str, st: dict, disc: dict | None = None) 
     for cb in ON_CHOOSE:
         try:
             cb(device, label)
-        except Exception:
-            pass
+        except Exception as exc:
+            applog.warn("rip_all.wait_for_picks", "a choose-titles callback failed",
+                        device=device, label=label, callback=getattr(cb, "__name__", cb), error=exc)
     try:
         while not ev.wait(1):
             if st.get("cancel"):
@@ -751,9 +834,11 @@ def rip_disc(cfg: dict, drive: dict) -> dict:
         return music.rip_cd(cfg, drive)
     device, label = drive["device"], drive["disc_label"]
     started = dt.datetime.now()
-    resume = partial_rip(cfg, label)
+    resume = partial_rip(cfg, label, drive)
     out_dir = resume or Path(cfg["output_root"]) / f"{safe_folder_name(label)}__{started:%Y%m%d-%H%M%S}"
     paths.make_folder(out_dir, "this disc's rip folder")
+    if drive.get("disc_id") and not resume:  # so a resume picks this folder only for this disc
+        (out_dir / "disc_id.txt").write_text(drive["disc_id"], encoding="utf-8")
     src = makemkv_source(drive)
     min_len = str(int(cfg["min_length_seconds"]))
     log(f"{device} [{label}] scanning disc -> {out_dir}")
@@ -828,6 +913,7 @@ def rip_disc(cfg: dict, drive: dict) -> dict:
         "drive": device,
         "drive_name": drive["drive_name"],
         "disc_label": label,
+        "disc_id": drive.get("disc_id") or "",
         "ripped_at": started.isoformat(timespec="seconds"),
         "min_length_seconds": int(min_len),
     })
@@ -908,6 +994,26 @@ def rip_disc(cfg: dict, drive: dict) -> dict:
 
     # 2. rip the titles
     last_pct = [-10]
+    limit, seen = read_error_limit(cfg), [0]
+
+    def watch(line: str, proc) -> None:
+        """Your read-error limit: stop MakeMKV as soon as this disc reaches it."""
+        if st.get("stopped_early") or not read_error(line):
+            return
+        seen[0] += 1
+        if seen[0] >= limit:
+            e = read_error(line)
+            st["stopped_early"] = {"limit": limit, "errors": seen[0], "trigger": e["message"],
+                                   "kind": READ_ERROR_KINDS[e["kind"]][0]}
+            log(f"{device} [{label}] stopping: {seen[0]} read errors reached your limit of {limit} "
+                f"(last: {e['message']})")
+            try:
+                proc.terminate()
+            except (ProcessLookupError, OSError):
+                pass
+
+    ripping = {"on_line": watch} if limit else {}
+    st.pop("stopped_early", None)
 
     def progress(frac: float) -> None:
         pct = int(frac * 100)
@@ -922,7 +1028,7 @@ def rip_disc(cfg: dict, drive: dict) -> dict:
         total = sum(t.get("size_bytes") or 0 for t in titles) or 1
         rc, outs, before = 0, [], 0
         for t in titles:
-            if st.get("cancel"):
+            if st.get("cancel") or st.get("stopped_early"):
                 break
             try:
                 (out_dir / t["output_file"]).unlink(missing_ok=True)  # an unfinished copy
@@ -932,8 +1038,7 @@ def rip_disc(cfg: dict, drive: dict) -> dict:
             began = time.time() - 2
             r, o = run_makemkv(cfg, [f"--minlength={min_len}", "mkv", src, str(t["title_id"]), str(out_dir)],
                                logfile=out_dir / "rip.log", device=device, on_phase=phase,
-                               on_progress=lambda f, b=before / total, s=share: progress(b + f * s),
-                               **mode_arg)
+                               on_progress=lambda f, b=before / total, s=share: progress(b + f * s), **ripping, **mode_arg)
             claim_new_file(out_dir, t, began, disc)
             before += t.get("size_bytes") or 0
             rc, outs = rc or r, outs + [o]
@@ -961,7 +1066,7 @@ def rip_disc(cfg: dict, drive: dict) -> dict:
                 f"({scan_secs / 60:.1f} min) before each of {len(todo)} titles")
         rc, rip_out = run_makemkv(
             cfg, [f"--minlength={min_len}", "mkv", src, "all", str(out_dir)],
-            logfile=out_dir / "rip.log", on_progress=progress, device=device, on_phase=phase, **mode_arg,
+            logfile=out_dir / "rip.log", on_progress=progress, device=device, on_phase=phase, **ripping, **mode_arg,
         )
         if ripfiles.match_files(out_dir, disc, cfg):
             log(f"{device} [{label}] matched the ripped files to their titles by length")
@@ -978,13 +1083,18 @@ def rip_disc(cfg: dict, drive: dict) -> dict:
         rc, rip_out = rip_each(todo)
         rip_out = re.sub(r"\d+ titles? saved(?:, \d+ failed)?", "", rip_out)  # counted below from the files
     cancelled = st.get("cancel")
+    stopped = st.pop("stopped_early", None)
+    if stopped:
+        # Your read-error limit stopped it: no retry (it would only hit the same errors). What was
+        # saved stays for Review; the title MakeMKV was in the middle of is left out of the count.
+        disc["stopped_early"] = stopped
 
     # 2b. a scratched or dirty disc: rip the titles that didn't come out whole once more
     lost = not cancelled and drive_lost(rip_out) and not any(out_dir.glob("*.mkv"))
     if lost:
         log(f"{device} [{label}] MakeMKV couldn't open the {device} drive: it disconnected or the disc was "
             f"taken out. Not retrying; put the disc back in and rip it again")
-    if not cancelled and not lost and cfg.get("retry_failed_titles", True):
+    if not cancelled and not lost and not stopped and cfg.get("retry_failed_titles", True):
         bad = [t for t in wanted if not title_complete(cfg, out_dir / t["output_file"], t)]
         if bad and read_errors(out_dir / "rip.log")["count"] == 0 and not makemkv_problem(rip_out):
             # MakeMKV saved them without a single read error: a DVD often lists a last cell it then
@@ -1007,11 +1117,15 @@ def rip_disc(cfg: dict, drive: dict) -> dict:
             still = [t for t in bad if not title_complete(cfg, out_dir / t["output_file"], t)]
             rip_out = re.sub(r"\d+ titles? saved(?:, \d+ failed)?", "", rip_out + "\n" + again)
             disc["retried_titles"] = [t["title_id"] for t in bad]
+            stopped = st.pop("stopped_early", None)  # the limit counts the retry's read errors too
+            if stopped:
+                disc["stopped_early"] = stopped
             log(f"{device} [{label}] retry: {len(bad) - len(still)} of {len(bad)} now complete"
                 + (f"; {len(still)} still came out shorter than the disc says (read errors in the same "
                    f"place), kept as they are: check them in Review" if still else ""))
     errs = read_errors(out_dir / "rip.log")
     disc["read_errors"], disc["damaged_files"] = errs["count"], errs["files"]
+    disc["read_error_kinds"] = errs["kinds"]
 
     if not cancelled and prefs["track_filter_enabled"]:
         for title in wanted:
@@ -1029,11 +1143,21 @@ def rip_disc(cfg: dict, drive: dict) -> dict:
         t["ripped"] = bool(name and name in mkvs)
     m = re.search(r"(\d+) titles? saved(?:, (\d+) failed)?", rip_out)
     saved = int(m.group(1)) if m else len(mkvs)
-    failed = int(m.group(2) or 0) if m else max(0, n_titles - len(skipped) - len(mkvs))
-    status = "cancelled" if cancelled else "ok" if rc == 0 and failed == 0 and mkvs else "check"
+    # Titles left out on purpose (copies, Play Alls, and ones you unticked in the title picker) carry
+    # "skipped_duplicate_of"; only a wanted title with no file failed. Counting from dupes.plan's
+    # skips alone made every unticked title a "failure" and sent false error reports (12-2026).
+    left_out = sum(1 for t in disc["titles"] if "skipped_duplicate_of" in t)
+    failed = int(m.group(2) or 0) if m else max(0, n_titles - max(left_out, len(skipped)) - len(mkvs))
+    if stopped and not cancelled:  # never "ok": titles after the stop were never ripped
+        saved = sum(1 for t in wanted if title_complete(cfg, out_dir / t["output_file"], t))
+        failed = len(wanted) - saved
+    status = "cancelled" if cancelled else "ok" if rc == 0 and failed == 0 and mkvs and not stopped else "check"
     disc.update({"status": status, "titles_saved": saved, "titles_failed": failed,
                  "finished_at": dt.datetime.now().isoformat(timespec="seconds")})
     problem = "" if status == "ok" else makemkv_problem(rip_out)
+    if stopped and not cancelled:
+        problem = (f"Stopped early by your read-error limit: {stopped['errors']} read errors reached the limit "
+                   f"of {stopped['limit']}. The last one: {stopped['trigger']}")
     if lost:
         problem = (f"MakeMKV couldn't open the {device} drive, so nothing was saved: it may have disconnected, "
                    f"or the disc was taken out. Put the disc back in and rip it again (a USB drive may need a "
@@ -1049,7 +1173,8 @@ def rip_disc(cfg: dict, drive: dict) -> dict:
         log(f"{device} [{label}] DONE: {saved} titles in {mins} min")
     else:
         log(f"{device} [{label}] FINISHED WITH PROBLEMS: {saved} saved, {failed} failed "
-            f"(see {out_dir / 'rip.log'})" + (f". MakeMKV said: {problem}" if problem else ""))
+            f"(see {out_dir / 'rip.log'})" + (f". {problem}" if stopped else f". MakeMKV said: {problem}"
+                                              if problem else ""))
 
     append_history(cfg, {
         "finished": disc["finished_at"], "drive": device, "disc_label": label,
@@ -1058,11 +1183,13 @@ def rip_disc(cfg: dict, drive: dict) -> dict:
     })
     st.update(state="done" if status == "ok" else status, pct=100 if status == "ok" else st.get("pct", 0),
               message=(f"{saved} titles ripped in {mins} min" if status == "ok" else
-                       "cancelled" if cancelled else f"{saved} saved, {failed} failed"
+                       "cancelled" if cancelled else f"{saved} saved, {failed} not ripped. {problem}"
+                       if stopped else f"{saved} saved, {failed} failed"
                        + (f". MakeMKV said: {problem}" if problem else ": check rip.log")),
               cancel=False, phase="")
     if not cancelled and not lost and (failed or disc["read_errors"]):  # a lost drive isn't a damaged disc
-        note_damaged(cfg, label, out_dir, disc["read_errors"], failed, disc["damaged_files"], problem)
+        note_damaged(cfg, label, out_dir, disc["read_errors"], failed, disc["damaged_files"], problem,
+                     disc["read_error_kinds"], disc.get("stopped_early"))
     if cfg.get("eject_when_done", True) and not cancelled:
         try:
             eject(device)
@@ -1076,31 +1203,108 @@ def rip_disc(cfg: dict, drive: dict) -> dict:
     return disc
 
 
+# What MakeMKV reports when a read fails, by the drive's own error class (its SCSI sense key, or
+# the operating system's error). The label says what was reported; the hint is only a likely
+# cause, never proof: a "medium error" is often a scratch, but a worn drive gives them too.
+READ_ERROR_KINDS = {
+    "medium": ("Medium error", "The drive couldn't read part of the disc. Often a scratch, smudge or disc rot; "
+                               "sometimes a dirty or worn drive."),
+    "hash": ("Hash check failed", "The data that was read doesn't match the disc's own checksum: part of the file "
+                                  "is damaged. Usually the disc."),
+    "hardware": ("Drive hardware error", "The drive reported a fault of its own. More likely the drive (or its cable "
+                                         "or USB power) than the disc."),
+    "illegal_request": ("Drive refused the read", "The drive wouldn't read that sector, often a protected or "
+                                                  "unreadable area. Can be the disc, the drive's firmware or copy protection."),
+    "not_ready": ("Drive not ready", "The drive stopped answering for a moment: it may have spun down, been "
+                                     "disconnected or had the disc moved."),
+    "aborted": ("Read aborted", "The drive gave up on the read. Often a timeout on a hard-to-read spot."),
+    "os": ("System read error", "The operating system reported the read as failed (an I/O error), without saying why."),
+    "other": ("Other read error", "MakeMKV's own words are shown below; Shelfrip couldn't sort this one."),
+}
+_SENSE_KINDS = (("MEDIUM ERROR", "medium"), ("HARDWARE ERROR", "hardware"), ("ILLEGAL REQUEST", "illegal_request"),
+                ("NOT READY", "not_ready"), ("ABORTED COMMAND", "aborted"))
+_DISC_FILE = re.compile(r"'?(/?[^'\s,]+\.(?:m2ts|vob|ifo|mpls|bup|ssif|clpi))'?", re.I)
+
+
+def read_error(line: str) -> dict | None:
+    """One read error MakeMKV logged while reading this disc's files, sorted into a kind
+    ({kind, detail, file, message}), else None. MakeMKV also logs errors from other drives it
+    probes (a music CD in another drive), which name the drive instead of a file: those are left out."""
+    kind, f = split_robot_line(line)
+    msg = f[3] if kind == "MSG" and len(f) >= 4 else line
+    hashed = re.search(r"hash check failed", msg, re.I)
+    if not (hashed or line.startswith("MSG:2003,") or re.search(r"occurred while reading|MEDIUM ERROR", msg, re.I)):
+        return None
+    if hashed:
+        m = _DISC_FILE.search(msg)
+        if not m:
+            return None
+    elif not re.search(r"while reading '/", msg):
+        return None
+    else:
+        m = re.search(r"while reading '([^']+)'", msg)
+    file = m.group(1) if m else ""
+    said = re.search(r"Error '([^']*)'", msg)
+    said = said.group(1) if said else msg
+    detail, kind = "", "other"
+    if hashed:
+        kind = "hash"
+    else:
+        for key, k in _SENSE_KINDS:
+            if key in said.upper():
+                kind = k
+                detail = said.upper().split(key, 1)[1].lstrip(" :-").strip()
+                break
+        else:
+            if re.search(r"OS error|Posix error|I/O (device )?error|Input/output error", said, re.I):
+                kind = "os"
+                detail = re.sub(r"^\s*(OS|Posix) error\s*-\s*", "", said, flags=re.I).strip()
+    return {"kind": kind, "detail": detail[:120], "file": file, "message": msg[:300]}
+
+
 def read_errors(log_path: Path) -> dict:
-    """Read errors MakeMKV reported in rip.log: {count, files}."""
+    """Read errors MakeMKV reported in rip.log: {count, files, kinds}. kinds has one entry per kind
+    of error, most common first: {kind, label, hint, count, files, details, examples}, with
+    MakeMKV's own words in examples so an error Shelfrip couldn't sort still says what happened."""
     try:
         text = log_path.read_text(encoding="utf-8", errors="replace")
     except OSError:
-        return {"count": 0, "files": []}
-    # only errors reading this disc's files: MakeMKV also logs errors from other drives it probes
-    # (e.g. a music CD in another drive), which name the drive instead of a file
-    lines = [ln for ln in text.splitlines()
-             if (ln.startswith("MSG:2003,") or re.search(r"occurred while reading|MEDIUM ERROR|hash check failed", ln, re.I))
-             and re.search(r"while reading '/", ln)]
-    files = []
-    for ln in lines:
-        m = re.search(r"'([^']+\.(?:m2ts|vob|ifo|mpls))'", ln, re.I)
-        if m and m.group(1) not in files:
-            files.append(m.group(1))
-    return {"count": len(lines), "files": files[:20]}
+        return {"count": 0, "files": [], "kinds": []}
+    found = [e for e in map(read_error, text.splitlines()) if e]
+    files, kinds = [], {}
+    for e in found:
+        f = e["file"]
+        if re.search(r"\.(?:m2ts|vob|ifo|mpls)$", f, re.I) and f not in files:
+            files.append(f)
+        label, hint = READ_ERROR_KINDS[e["kind"]]
+        k = kinds.setdefault(e["kind"], {"kind": e["kind"], "label": label, "hint": hint, "count": 0,
+                                         "files": [], "details": [], "examples": []})
+        k["count"] += 1
+        if f and f not in k["files"] and len(k["files"]) < 10:
+            k["files"].append(f)
+        if e["detail"] and e["detail"] not in k["details"] and len(k["details"]) < 5:
+            k["details"].append(e["detail"])
+        if e["message"] not in k["examples"] and len(k["examples"]) < 3:
+            k["examples"].append(e["message"])
+    order = sorted(kinds.values(), key=lambda k: (-k["count"], k["kind"] == "other"))
+    return {"count": len(found), "files": files[:20], "kinds": order}
+
+
+def read_error_limit(cfg: dict) -> int:
+    """Stop a disc once this many read errors come up while ripping it (0 = never, the default)."""
+    try:
+        return max(0, int(cfg.get("stop_after_read_errors") or 0))
+    except (TypeError, ValueError):
+        return 0
 
 
 DAMAGED = "damaged_discs.json"
 
 
 def note_damaged(cfg: dict, label: str, folder: Path, errors: int, failed: int, files: list[str],
-                 problem: str = "") -> None:
-    """Remember a disc that had read errors, for the list on the Drives tab."""
+                 problem: str = "", kinds: list[dict] | None = None, stopped: dict | None = None) -> None:
+    """Remember a disc that had read errors, for the list on the Drives tab: how many, of which
+    kinds (read_errors), and whether your read-error limit stopped it early."""
     p = Path(cfg["output_root"]) / DAMAGED
     try:
         rows = json.loads(p.read_text(encoding="utf-8"))
@@ -1108,7 +1312,8 @@ def note_damaged(cfg: dict, label: str, folder: Path, errors: int, failed: int, 
         rows = []
     rows = [r for r in rows if r.get("label") != label]
     rows.append({"label": label, "folder": folder.name, "when": dt.datetime.now().isoformat(timespec="minutes"),
-                 "read_errors": errors, "titles_failed": failed, "files": files, "problem": problem})
+                 "read_errors": errors, "titles_failed": failed, "files": files, "problem": problem,
+                 "error_kinds": kinds or [], "stopped_early": stopped or None})
     try:
         p.write_text(json.dumps(rows[-200:], indent=2), encoding="utf-8")
     except OSError:
@@ -1137,11 +1342,12 @@ def cancel(device: str) -> bool:
     return True
 
 
-def already_ripped(cfg: dict, label: str) -> str:
+def already_ripped(cfg: dict, label: str, drive: dict | None = None) -> str:
     """Folder name of an earlier rip of this disc that's waiting for review (or filed), else ''.
 
     A rip that saved nothing (the drive dropped out, every title failed) doesn't count, so
-    putting the disc back in rips it again instead of saying it's already done.
+    putting the disc back in rips it again instead of saying it's already done. Neither does
+    a rip of another disc with the same label (disc 1 when disc 2 is in the drive).
     """
     root = Path(cfg["output_root"])
     prefix = safe_folder_name(label) + "__"
@@ -1149,7 +1355,7 @@ def already_ripped(cfg: dict, label: str) -> str:
         try:
             for d in base.iterdir():
                 if d.is_dir() and d.name.startswith(prefix) and (d / "disc_info.json").exists():
-                    if saved_nothing(d):
+                    if saved_nothing(d) or not same_disc(d, drive):
                         continue
                     return d.name
         except OSError:
@@ -1163,6 +1369,8 @@ def saved_nothing(folder: Path) -> bool:
         info = json.loads((folder / "disc_info.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False  # can't tell: treat as a real rip, the safe side for "don't rip twice"
+    if info.get("stopped_early"):
+        return False  # your read-error limit stopped it: rip it again only when you click Rip again
     return info.get("titles_saved") == 0 and not any(folder.glob("*.mkv"))
 
 
@@ -1191,8 +1399,9 @@ def rip_loaded(cfg: dict, busy: set[str], finished: dict[str, str],
 
     Drives being ripped by another window (fresh lock file) are left alone.
 
-    `finished` remembers which disc each drive last ripped, so a disc that
-    didn't eject isn't ripped twice. It's cleared once the drive is empty.
+    `finished` remembers which disc each drive last ripped (its disc_key), so a disc that
+    didn't eject isn't ripped twice. It's cleared once the drive is empty, and a different
+    disc with the same label doesn't match it.
     """
     threads = []
     def report(d, state, message):
@@ -1210,13 +1419,14 @@ def rip_loaded(cfg: dict, busy: set[str], finished: dict[str, str],
             STATUS[dev] = {"label": d["disc_label"], "state": "error", "message": d["access_error"]}
             report(d, "failed", d["access_error"])
             continue
-        if dev in busy or finished.get(dev) == d["disc_label"]:
+        key = disc_key(d)
+        if dev in busy or same_key(finished.get(dev), key):
             report(d, "skipped", "Already ripping." if dev in busy else "Already handled; use Rip again to retry.")
             continue
         forced = force is not None and dev in force
         checks = None if forced else skip
-        if not forced and already_ripped(cfg, d["disc_label"]):  # still in the drive while you review it
-            finished[dev] = d["disc_label"]
+        if not forced and already_ripped(cfg, d["disc_label"], d):  # still in the drive while you review it
+            finished[dev] = key
             report(d, "skipped", "Already ripped; open Review or use Rip again.")
             continue
         short = low_space(cfg, d)
@@ -1232,20 +1442,20 @@ def rip_loaded(cfg: dict, busy: set[str], finished: dict[str, str],
         if same_disc_elsewhere(cfg, d, busy):
             # a busy drive can briefly lose its letter and show up again as \\Device\\CdRom0:
             # that's the same disc, already being ripped, not a new drive
-            if finished.get(dev) != d["disc_label"]:
+            if not same_key(finished.get(dev), key):
                 log(f"{dev} [{d['disc_label']}] is the disc already being ripped in another drive, skipping.")
-            finished[dev] = d["disc_label"]
+            finished[dev] = key
             report(d, "skipped", "This disc is already ripping in another drive.")
             continue
         lock = acquire_lock(cfg, d)
         if lock is None:
             if notify_locked:
                 log(f"{dev} [{d['disc_label']}] is already being ripped by another window, skipping.")
-            finished[dev] = d["disc_label"]
+            finished[dev] = key
             report(d, "skipped", "Already ripping in another window.")
             continue
         busy.add(dev)
-        finished[dev] = d["disc_label"]
+        finished[dev] = key
 
         def worker(drive=d, lock=lock, checks=checks):
             stop = threading.Event()
@@ -1266,8 +1476,9 @@ def rip_loaded(cfg: dict, busy: set[str], finished: dict[str, str],
                 for cb in ON_ERROR:
                     try:
                         cb(drive["device"], drive["disc_label"], str(exc))
-                    except Exception:
-                        pass
+                    except Exception as cb_exc:
+                        applog.warn("rip_all.worker", "a rip-failed callback failed",
+                                    device=drive["device"], label=drive["disc_label"], callback=getattr(cb, "__name__", cb), error=cb_exc)
             finally:
                 stop.set()
                 try:

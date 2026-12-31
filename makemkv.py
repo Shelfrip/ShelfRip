@@ -7,6 +7,7 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
+import applog
 
 # MakeMKV attribute ids (from makemkvcon's robot-mode "-r" output)
 AP_NAME = 2
@@ -163,12 +164,15 @@ def end_with_us(proc: subprocess.Popen) -> None:
             info.Basic.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
             if not job or not k32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):
                 _JOB = 0
+                applog.warn("makemkv.end_with_us", "Windows refused the job object, so MakeMKV may keep running if Shelfrip crashes",
+                            once=True, error_code=ctypes.GetLastError() if hasattr(ctypes, "GetLastError") else "")
                 return
             _JOB = job  # the handle stays open while we run; Windows closes it (and the job) when we exit
         if _JOB:
             k32.AssignProcessToJobObject(_JOB, ctypes.c_void_p(int(proc._handle)))  # type: ignore[attr-defined]
-    except Exception:
-        pass
+    except Exception as exc:
+        applog.warn("makemkv.end_with_us", "could not tie MakeMKV to Shelfrip, so it may keep running if Shelfrip crashes",
+                    once=True, error=exc)
 
 
 DVD_MODE_HOLD = 600  # seconds the other drives wait at most for a disc opening in another DVD mode
@@ -177,11 +181,12 @@ SAVE_PHASES = {5024, 5017}  # PRGT "Saving all titles to MKV files" / PRGC "Savi
 
 def run_makemkv(cfg: dict, args: list[str], logfile: Path | None = None,
                 on_progress=None, device: str = "", on_phase=None, timeout: float = 0, *, processes_by_device: dict, attach_process=end_with_us,
-                dvd_mode: str = "") -> tuple[int, str]:
+                on_line=None, dvd_mode: str = "") -> tuple[int, str]:
     """Run makemkvcon in robot mode. on_progress(fraction) gets the saving progress only: before it
     saves, every `mkv` run opens and analyses the whole disc again, and MakeMKV's progress bar runs
     through that too (that's how a rip could sit at 83% with nothing written). on_phase(name) gets
     what MakeMKV is doing meanwhile ("Opening Blu-ray disc", "Analyzing seamless segments", ...).
+    on_line(line, proc) sees every other line as it arrives (used to stop a disc early on read errors).
     dvd_mode ("celltrim", "cellfull") opens a DVD in that MakeMKV DVD opening mode (dvd_mode.py):
     the user's own mode is put back as soon as MakeMKV has opened the disc."""
     cmd = [cfg["makemkvcon_path"], "-r", "--progress=-same"] + args
@@ -251,6 +256,8 @@ def run_makemkv(cfg: dict, args: list[str], logfile: Path | None = None,
             lines.append(line)
             if fh:
                 fh.write(line + "\n")
+            if on_line:
+                on_line(line, proc)
     finally:
         if timeout:
             killer.cancel()

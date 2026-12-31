@@ -165,7 +165,7 @@ class DriveTrouble(unittest.TestCase):
         with mock.patch.object(rip_all, "scan_drives", lambda cfg: drives), \
                 mock.patch.object(rip_all, "acquire_lock", side_effect=AssertionError("started a second rip")), \
                 mock.patch.object(rip_all, "low_space", lambda cfg, d: ""), \
-                mock.patch.object(rip_all, "already_ripped", lambda cfg, label: False):
+                mock.patch.object(rip_all, "already_ripped", lambda cfg, label, drive=None: False):
             self.assertEqual(rip_all.rip_loaded(self.cfg, {"G:"}, {}), [])
         # ...and the same from another Shelfrip window, which only leaves its lock file
         rip_all.STATUS.clear()
