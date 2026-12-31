@@ -421,6 +421,13 @@ class RipDisc(unittest.TestCase):
         self.assertTrue(t1["ripped"])
         self.assertEqual(info["status"], "ok")
 
+    def test_unticked_titles_are_not_failures(self):
+        # 2026-12 feedback: "ripping 1 of 3 titles you chose" ended "FINISHED WITH PROBLEMS: 1 saved,
+        # 2 failed" and sent an error report, though nothing went wrong
+        info, rips = self.pick(lambda dev: rip_all.choose(dev, [2]), label="PICK_ONE")
+        self.assertEqual([c[3] for c in rips], ["2"])
+        self.assertEqual((info["titles_saved"], info["titles_failed"], info["status"]), (1, 0, "ok"))
+
     def test_choose_titles_keeps_the_plan(self):
         info, rips = self.pick(lambda dev: rip_all.choose(dev, [0, 2]), label="PICK_PLAN")
         self.assertEqual([c[3] for c in rips], ["0", "2"])
