@@ -75,6 +75,8 @@ DEFAULT_CONFIG = {
     "eject_after_filing": True,
     # Optional: restrict to these drive letters, e.g. ["D:", "F:", "G:"]. Empty = all.
     "drives": [],
+    # Drives hidden on the Home page: never ripped from or read (a virtual ISO drive, say).
+    "hidden_drives": [],
     # --watch mode: seconds between checks for newly inserted discs.
     "watch_poll_seconds": 15,
     # Optional: TheDiscDB's scan tool, to make an upload-ready disc manifest while the disc
@@ -298,9 +300,16 @@ _LINUX_AUDIO_DRIVES: dict[str, dict] = {}
 _LAST_WINDOWS_DRIVES: list[dict] | None = None
 
 
+def same_device(a: str, b: str) -> bool:
+    """Do two device names (D:, d:\\, /dev/sr0) mean the same drive?"""
+    normal = (lambda d: d.upper().rstrip("\\")) if os.name == "nt" else os.path.realpath
+    return normal(str(a)) == normal(str(b))
+
+
 def scan_drives(cfg: dict) -> list[dict]:
     """Optical drives and their media, using the OS's cached information when available.
-    Falls back to MakeMKV's drive list when native discovery is unavailable."""
+    Falls back to MakeMKV's drive list when native discovery is unavailable.
+    Drives you've hidden are listed too, marked "hidden", but their discs aren't read."""
     global _LAST_WINDOWS_DRIVES
     drives = None
     if os.name == "nt":
@@ -326,21 +335,23 @@ def scan_drives(cfg: dict) -> list[dict]:
         if os.name == "nt" and any(re.fullmatch(r"[A-Za-z]:", d["device"]) for d in drives):
             drives = [d for d in drives if re.fullmatch(r"[A-Za-z]:", d["device"])]
     if cfg.get("drives"):
-        normal = (lambda d: d.upper().rstrip("\\")) if os.name == "nt" else os.path.realpath
-        wanted = {normal(d) for d in cfg["drives"]}
-        drives = [d for d in drives if normal(d["device"]) in wanted]
+        drives = [d for d in drives if any(same_device(d["device"], w) for w in cfg["drives"])]
+    for d in drives:
+        if any(same_device(d["device"], h) for h in cfg.get("hidden_drives") or []):
+            d["hidden"] = True
     if os.name == "nt":
         try:  # audio CDs get a label from their MusicBrainz disc id ("Audio CD" isn't unique)
             import music
             for d in drives:
-                music.label_drive(d)
+                if not d.get("hidden"):
+                    music.label_drive(d)
         except Exception as exc:
             log(f"couldn't check for audio CDs: {exc}")
     elif sys.platform.startswith("linux") or sys.platform == "darwin":
         import music
         for d in drives:
             dev = d["device"]
-            if d.get("access_error"):
+            if d.get("access_error") or d.get("hidden"):
                 continue
             if d.get("audio"):
                 if dev in PROCS or (cfg.get("output_root") and drive_locked(cfg, dev)):
@@ -1351,7 +1362,8 @@ def rip_loaded(cfg: dict, busy: set[str], finished: dict[str, str],
                skip=None, outcomes: list[dict] | None = None) -> list[threading.Thread]:
     """Start a rip on every loaded drive that isn't already busy.
 
-    Drives being ripped by another window (fresh lock file) are left alone.
+    Drives being ripped by another window (fresh lock file) are left alone, and so are
+    drives you've hidden.
 
     `finished` remembers which disc each drive last ripped (its disc_key), so a disc that
     didn't eject isn't ripped twice. It's cleared once the drive is empty, and a different
@@ -1364,6 +1376,8 @@ def rip_loaded(cfg: dict, busy: set[str], finished: dict[str, str],
                              "state": state, "message": message})
     for d in scan_drives(cfg):
         dev = d["device"]
+        if d.get("hidden"):
+            continue
         if not d["loaded"]:
             finished.pop(dev, None)
             report(d, "skipped", "No disc loaded.")
@@ -1463,6 +1477,8 @@ def main() -> None:
             state = f"disc: {d['disc_label']}" if d["loaded"] else "empty"
             if d["loaded"] and drive_locked(cfg, d["device"]):
                 state += "  (ripping now)"
+            if d.get("hidden"):
+                state += "  (hidden: not ripped from)"
             print(f"{d['device']:4} {d['drive_name']:40} {state}")
         return
 
