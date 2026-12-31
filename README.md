@@ -201,7 +201,9 @@ record and is retained when choosing another title or starting naming over.
 Each ripped disc gets a card with the box art. If the cover isn't the disc in your hand, click
 **No, pick the right one**. Each title gets a row:
 
-- **Keep** or **Skip.** Skipped titles are deleted once the disc is filed.
+- **Keep** or **Skip.** Skipped titles are deleted once the disc is filed. **Keep all** and **Skip all**
+  above the list set every title at once, which helps on bonus discs with dozens of extras. **Undo**
+  puts your choices back.
 - **Type:** the movie, an episode, or a kind of extra.
 - **Name:** what the file will be called. The full path in your library is shown underneath.
 
