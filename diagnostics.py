@@ -27,8 +27,10 @@ def make_problem_report(cfg: dict, rip_root: Path, *, installed: bool, setup_che
     except Exception as exc:
         info.append(f"  couldn't check: {exc}")
     try:
+        state = drive_state()
         info += ["", "Drives:"] + [f"  {d['device']} {d.get('label') or '(empty)'}: {d.get('state') or ''} "
-                                   f"{d.get('message') or ''} {d.get('stuck') or ''}" for d in drive_state()["drives"]]
+                                   f"{d.get('message') or ''} {d.get('stuck') or ''}" for d in state["drives"]]
+        info += [f"  {d['device']} hidden" for d in state.get("hidden_drives") or []]
     except Exception:
         pass
     try:

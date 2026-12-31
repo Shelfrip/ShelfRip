@@ -39,6 +39,9 @@ server expects it.
   "Play All" titles whose episodes are on the disc are left out before ripping. Different cuts,
   language versions and named extras are always ripped, and a TV disc with only a "Play All" keeps it
   so it can be split into episodes.
+- **Hides drives you never rip from.** A virtual drive for mounting ISO files, say: click **Hide** on
+  its card on the Home tab and Shelfrip leaves it alone. Hidden drives are listed under the others,
+  with **Show again** next to each.
 - **Imports videos you ripped before.** On the Review tab, click "Import a folder" and pick a folder
   of MKVs (from MakeMKV on its own, or anything else). Shelfrip moves them into its rip folder (or
   copies them, from another drive), reads each file's length and tracks with MKVToolNix, and names
@@ -259,6 +262,9 @@ has a **Library** menu next to File, so you can send any disc to any library.
 
 **"No disc drives found".** Check that MakeMKV is installed and that Settings › Programs found it.
 If MakeMKV itself says its key has expired, copy the new beta key from the forum (step 1 above).
+
+**A drive is missing from the Home tab, or its discs don't rip.** It may be hidden: look for it under
+the drive cards and click **Show again**.
 
 **It picked the wrong movie or show.** Before filing, click **No, pick the right one** on the card.
 After filing, open the disc on My shelf and use **Wrong movie?** or **Wrong show or season?**.

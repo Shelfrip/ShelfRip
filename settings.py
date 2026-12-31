@@ -260,6 +260,20 @@ def save_values(values: dict) -> None:
         keyring.cleanup(previous_password)
 
 
+def set_drive_hidden(device: str, hidden: bool) -> list[str]:
+    """Add a drive to the hidden ones, or take it off again. Returns the hidden drives now saved."""
+    raw = read_config(strict=True)
+    drives = [d for d in raw.get("hidden_drives") or [] if not rip_all.same_device(d, device)]
+    if hidden:
+        drives.append(device)
+    raw["hidden_drives"] = drives
+    try:
+        paths.write_config(raw)
+    except OSError as e:
+        raise ValueError(f"Couldn't save settings ({e}). Another program may have config.json open: try again in a moment.")
+    return drives
+
+
 def settings_view(raw: dict, *, setup_check, update: dict, tray, desktop_status: dict) -> dict:
     """Every setting for the Settings page and setup wizard: saved value or default, label,
     kind and choices. Secrets are never sent back, only whether one is saved."""

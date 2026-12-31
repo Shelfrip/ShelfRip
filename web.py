@@ -286,6 +286,10 @@ def make_handler(services: WebServices):
                         if dev in services.lifecycle.ripper.busy:
                             return self.send(200, {"error": "That drive is ripping. Cancel it first."})
                         rip_all.eject(dev)
+                    elif act in ("hide_drive", "show_drive"):
+                        why = services.lifecycle.ripper.hide_drive(str(b.get("device") or ""), act == "hide_drive")
+                        if why:
+                            return self.send(200, {"error": why, **services.lifecycle.ripper.state()})
                     elif act == "rip_again":  # rip anyway (already ripped, or already in Plex)
                         dev = str(b.get("device") or "")
                         if any(d["device"] == dev and d.get("filing") for d in services.lifecycle.ripper.state()["drives"]):

@@ -1,0 +1,21 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+const html=fs.readFileSync(path.join(__dirname,'../review.html'),'utf8');
+const ctx={discNumberText:()=>'',discNumberSource:()=>'',poster:()=>'',pctOf:()=>0,stateText:()=>'',titleList:()=>'',
+  trackChoices:()=>'',choosing:()=>false,ring:()=>''};
+vm.createContext(ctx);
+vm.runInContext(html.slice(html.indexOf('const esc ='),html.indexOf('const safe =')),ctx);
+vm.runInContext(html.slice(html.indexOf('function driveCard('),html.indexOf('function queueCards(')),ctx);
+vm.runInContext(html.slice(html.indexOf('function ripFeedback('),html.indexOf('// A stable name for an element')),ctx);
+const hide='data-act="hide_drive"';
+assert(ctx.driveCard({device:'E:',loaded:false}).includes(hide));
+assert(ctx.driveCard({device:'E:',loaded:true,label:'DISC'}).includes(hide));
+assert(!ctx.driveCard({device:'E:',loaded:true,label:'DISC',ripping:true}).includes(hide));
+assert.equal(ctx.hiddenDrives([]),'');
+assert.equal(ctx.hiddenDrives(undefined),'');
+const line=ctx.hiddenDrives([{device:'E:',loaded:true,label:'<ISO>'},{device:'F:',loaded:false,label:''}]);
+assert(line.includes('data-act="show_drive" data-dev="E:"')&&line.includes('data-dev="F:"'));
+assert(line.includes('&lt;ISO&gt; is in it')&&!line.includes('<ISO>'));
+const none={state:'done',outcomes:[]};
+assert(ctx.ripFeedback(none,[]).includes('No disc drives found'));
+assert(ctx.ripFeedback(none,[{device:'E:'}]).includes('Every drive is hidden'));
+console.log('Hidden drives: hide button, show again line and rip messages passed.');

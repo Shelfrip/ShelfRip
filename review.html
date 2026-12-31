@@ -114,6 +114,9 @@ nav.tabs button.cur{background:var(--ink);color:var(--bg);font-weight:600}
 .drive .top{display:flex;gap:12px;align-items:flex-start;min-width:0}
 .drive .poster{width:60px;height:88px}
 .drive .st{overflow-wrap:anywhere}
+.drive .hide-drive{margin:-4px -6px 0 auto;flex:none;font-size:13px;color:var(--muted)}
+.hidden-drives{display:flex;gap:8px 14px;align-items:center;flex-wrap:wrap;margin:-10px 0 26px;color:var(--muted);font-size:13px}
+.hidden-drives span{overflow-wrap:anywhere}
 .drive .dev{color:var(--muted);font-size:12px;font-weight:600;letter-spacing:.06em}
 .drive .lab{font-family:var(--head);font-weight:600;font-size:18px;overflow-wrap:anywhere;line-height:1.2}
 .drive .st{color:var(--muted);font-size:13px}
@@ -1791,6 +1794,7 @@ function driveCard(d){
         ${m && d.loaded ? `<span style="color:var(--muted);font-size:12px">disc: ${esc(d.label)}${m.how ? ` · recognised from ${esc(m.how)}` : ""}</span>` : ""}
         <span class="st ${fil ? "live" : bad ? "err" : live ? "live" : ready ? "ready" : d.filed || d.state === "done" && d.rip_label === d.label ? "ok" : ""}">${esc(st)}</span>
       </div>
+      ${busy ? "" : `<button class="linkish hide-drive" data-act="hide_drive" data-dev="${esc(d.device)}" title="Never rip from this drive? Hide it here. Shelfrip leaves it alone until you show it again." aria-label="Hide drive ${esc(d.device)}">Hide</button>`}
     </div>
     ${busy || d.progress ? `<div class="bar"><i style="width:${pc}%"></i></div>` : ""}
     ${m && d.loaded && !ready && !d.filed && !fil ? `<p class="help" style="margin:0">Wrong match? Once the rip finishes, open Review and choose “No, pick the right one”.</p>` : ""}
@@ -1807,6 +1811,11 @@ function driveCard(d){
         : `${d.already ? `<button data-act="rip_again" data-dev="${esc(d.device)}">${d.state === "in_plex" && d.rip_label === d.label ? "Rip anyway" : "Rip again"}</button>` : ""}<button data-act="eject" data-dev="${esc(d.device)}">Eject</button>`}
     </div>` : ""}
   </article>`;
+}
+function hiddenDrives(list){
+  if (!list || !list.length) return "";
+  return `<div class="hidden-drives"><b>Hidden, not ripped from:</b>${list.map(d =>
+    `<span>${esc(d.device)}${d.loaded && d.label ? ` (${esc(d.label)} is in it)` : ""} <button class="linkish" data-act="show_drive" data-dev="${esc(d.device)}" aria-label="Show drive ${esc(d.device)} again">Show again</button></span>`).join("")}</div>`;
 }
 function queueCards(){
   const open = discs.filter(p => !(p.job && p.job.state === "done"));
@@ -1829,13 +1838,13 @@ function queueCards(){
       </span>
       <span class="chip xp">+${xpOf(p)} XP</span></button>`; }).join("")}</div>`;
 }
-function ripFeedback(request){
+function ripFeedback(request, hidden){
   if (!request || !request.state) return "";
   if (request.state === "pending") return `<p role="status">Checking loaded drives…</p>`;
   if (request.state === "failed") return `<p role="alert" class="warn">Couldn't start ripping: ${esc(request.message)}</p>`;
   const results = request.outcomes || [];
   return `<div role="status" class="warn"><b>Rip request</b>${results.length ? `<ul>${results.map(r =>
-    `<li>${esc(r.device)}: ${esc(r.state)} — ${esc(r.message)}</li>`).join("")}</ul>` : `<p>No disc drives found. Connect a drive and try again.</p>`}</div>`;
+    `<li>${esc(r.device)}: ${esc(r.state)} — ${esc(r.message)}</li>`).join("")}</ul>` : `<p>${hidden && hidden.length ? "Every drive is hidden. Show the one you want to rip from again, below." : "No disc drives found. Connect a drive and try again."}</p>`}</div>`;
 }
 // A stable name for an element inside root, so the same spot can be found again after a redraw:
 // its id or data-* attributes where it has them, otherwise its position among same-tag siblings.
@@ -1870,7 +1879,7 @@ function renderDrives(j){
 }
 function drawDrives(el, j){
   const open = document.activeElement && el.contains(document.activeElement) ? document.activeElement.id : "";
-  const cards = j.drives.map(driveCard).join("") || `<p class="empty">No disc drives found yet…</p>`;
+  const cards = j.drives.map(driveCard).join("") || `<p class="empty">${(j.hidden_drives||[]).length ? "Every drive is hidden." : "No disc drives found yet…"}</p>`;
   const missing = (j.setup||[]).filter(x => !x.ok && x.required);
   const logOpen = $("details.log", el) && $("details.log", el).open;
   el.innerHTML = `
@@ -1890,8 +1899,9 @@ function drawDrives(el, j){
       <span style="flex:1"></span>
       <button class="primary" id="ripnow">Rip loaded discs now</button>
     </div>
-    ${ripFeedback(j.rip_request)}
+    ${ripFeedback(j.rip_request, j.hidden_drives)}
     <div class="drives">${cards}</div>
+    ${hiddenDrives(j.hidden_drives)}
     ${queueCards()}
     <details class="log" ${logOpen ? "open" : ""}><summary>Activity log</summary><pre class="log">${esc((j.log||[]).slice().reverse().join("\n")) || "Nothing yet."}</pre></details>`;
   hydrate(el);
