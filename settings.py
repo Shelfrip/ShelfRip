@@ -92,7 +92,7 @@ SETTINGS = [  # (key, label, kind)
     ("keep_description_tracks", "Keep audio description", "bool"),
     ("keep_sdh_tracks", "Keep SDH subtitles", "bool"),
     ("choose_titles", "Let me choose the titles before each rip starts", "bool"),
-    ("try_dvd_modes", "When a DVD won't open, try MakeMKV's CellTrim and CellFull DVD opening modes", "bool"),
+    ("try_dvd_modes", "When a DVD won't open, try MakeMKV's CellTrim DVD opening mode", "bool"),
     ("job_total_discs", "Discs you plan to rip, for a progress bar (0 = no goal)", "number"),
     ("min_free_gb_rips", "Don't start a rip with less than this free in the rip folder (GB)", "number"),
     ("tmdb_api_key", "TMDB key", "secret"),

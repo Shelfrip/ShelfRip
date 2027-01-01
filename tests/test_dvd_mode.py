@@ -1,6 +1,6 @@
 """
 test_dvd_mode.py - DVDs that MakeMKV's Auto mode can't open (The Matrix, issue #119): Shelfrip tries
-the CellTrim and CellFull DVD opening modes, and always puts the user's own MakeMKV setting back.
+MakeMKV's CellTrim DVD opening mode, and always puts the user's own MakeMKV setting back.
 """
 
 from __future__ import annotations
@@ -69,9 +69,9 @@ class Setting(Isolated):
             self.assertIsNone(dvd_mode.read_value())
 
     def test_applied_puts_the_users_mode_back(self):
-        applied = dvd_mode.Applied("cellfull")
+        applied = dvd_mode.Applied("celltrim")
         applied.apply()
-        self.assertEqual(dvd_mode.read_value(), "3")
+        self.assertEqual(dvd_mode.read_value(), "2")
         self.assertTrue(dvd_mode.note_path().exists())
         applied.release()
         applied.release()  # twice is harmless
@@ -173,7 +173,7 @@ class RipDisc(Isolated):
         self.assertIn("TCOUNT:1", (self.dir / "makemkv_info.txt").read_text())
 
     def test_whole_rip_uses_the_mode_that_opened_it(self):
-        calls, fake = self.scan({"cellfull": OPENED})
+        calls, fake = self.scan({"celltrim": OPENED})
         with mock.patch.object(rip_all, "run_makemkv", fake), mock.patch.object(rip_all.time, "sleep", lambda s: None), \
                 mock.patch.object(rip_all, "label_in_drive", lambda dev: "THE_MATRIX"), \
                 mock.patch.object(rip_all, "record_disc_metadata", lambda *a: None), \
@@ -182,19 +182,19 @@ class RipDisc(Isolated):
                 rip_all.rip_disc(self.cfg, self.drive)
             except Exception:
                 pass  # the fake rip writes no files; only the MakeMKV runs matter here
-        self.assertEqual(calls[:4], [("info", ""), ("info", ""), ("info", "celltrim"), ("info", "cellfull")])
-        self.assertIn("mkv", [a for a, _ in calls[4:]])
-        self.assertTrue(all(m == "cellfull" for _, m in calls[4:]))
+        self.assertEqual(calls[:3], [("info", ""), ("info", ""), ("info", "celltrim")])
+        self.assertIn("mkv", [a for a, _ in calls[3:]])
+        self.assertTrue(all(m == "celltrim" for _, m in calls[3:]))
 
     def test_none_work_says_what_was_tried(self):
         calls, fake = self.scan({})
         with mock.patch.object(rip_all, "run_makemkv", fake), mock.patch.object(rip_all.time, "sleep", lambda s: None), \
                 mock.patch.object(rip_all, "label_in_drive", lambda dev: "THE_MATRIX"):
             self.assertEqual(rip_all.rip_disc(self.cfg, self.drive), {})
-        self.assertEqual([m for _, m in calls], ["", "", "celltrim", "cellfull"])
+        self.assertEqual([m for _, m in calls], ["", "", "celltrim"])
         msg = rip_all.STATUS["G:"]["message"]
         self.assertIn("Failed to open disc", msg)
-        self.assertIn("CellTrim and CellFull", msg)
+        self.assertIn("also in its CellTrim DVD opening mode.", msg)
 
     def test_setting_off_or_blu_ray_skips_the_modes(self):
         calls, fake = self.scan({"celltrim": OPENED})
@@ -208,10 +208,10 @@ class RipDisc(Isolated):
     def test_users_own_mode_isnt_tried_again(self):
         self.conf.parent.mkdir()
         self.conf.write_text('dvd_SPRemoveMethod = "2"\n')  # already CellTrim
-        calls, fake = self.scan({"cellfull": OPENED})
+        calls, fake = self.scan({"celltrim": OPENED})
         with mock.patch.object(rip_all, "run_makemkv", fake):
             mode = rip_all.try_dvd_modes(self.cfg, self.drive, "dev:G:", "120", self.dir, FAILED, None, 300)[0]
-        self.assertEqual((mode, calls), ("cellfull", [("info", "cellfull")]))
+        self.assertEqual((mode, calls), ("", []))  # CellTrim just failed: nothing else to try
 
 
 if __name__ == "__main__":

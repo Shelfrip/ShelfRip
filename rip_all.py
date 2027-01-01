@@ -801,8 +801,8 @@ def record_disc_metadata(cfg: dict, device: str, disc: dict, out_dir: Path) -> N
 
 def try_dvd_modes(cfg: dict, drive: dict, src: str, min_len: str, out_dir: Path, info: str,
                   phase, scan_limit: float) -> tuple[str, str, dict, list[str]]:
-    """A DVD that MakeMKV couldn't open in its usual DVD opening mode: try CellTrim, then CellFull
-    (MakeMKV Preferences > DVD), which open some discs Auto can't (The Matrix, issue #119).
+    """A DVD that MakeMKV couldn't open in its usual DVD opening mode: try CellTrim (MakeMKV
+    Preferences > DVD), which opens some discs Auto can't (The Matrix, issue #119).
     Returns (the mode that worked or "", MakeMKV's output, the disc's titles, the modes tried)."""
     disc = parse_disc_info(info)
     tried: list[str] = []
@@ -905,7 +905,7 @@ def rip_disc(cfg: dict, drive: dict) -> dict:
         problem = makemkv_problem(info)
         msg = ("Nothing was ripped: MakeMKV couldn't read any titles"
                + (f" (it said: {problem})" if problem else "")
-               + (f", also in its {' and '.join(tried_modes)} DVD opening modes" if tried_modes else "")
+               + (f", also in its {' and '.join(tried_modes)} DVD opening mode{'s' * (len(tried_modes) > 1)}" if tried_modes else "")
                + ". Clean the disc or try another drive, then rip it again.")
         log(f"{device} [{label}] {msg}")
         append_history(cfg, {

@@ -1,7 +1,7 @@
 """MakeMKV's DVD opening mode (Preferences > DVD > "DVD opening mode"), for discs Auto can't open.
 
 Some DVDs (The Matrix, issue #119) make MakeMKV say "Failed to open disc" in its default Auto
-mode, yet open fine in CellTrim or CellFull. makemkvcon has no command-line option for this: it
+mode, yet open fine in CellTrim. makemkvcon has no command-line option for this: it
 reads the same `dvd_SPRemoveMethod` setting the MakeMKV window saves, from the registry
 (HKCU\\Software\\MakeMKV) on Windows and from ~/.MakeMKV/settings.conf elsewhere.
 
@@ -21,11 +21,12 @@ from pathlib import Path
 import paths
 
 KEY = "dvd_SPRemoveMethod"
-# The values in the order of MakeMKV's menu. CellTrim = "2" is what MakeMKV itself writes;
-# the others follow the menu order (Auto, CellWalk, CellTrim, CellFull).
-MODES = {"auto": "0", "cellwalk": "1", "celltrim": "2", "cellfull": "3"}
-NAMES = {"auto": "Auto", "cellwalk": "CellWalk", "celltrim": "CellTrim", "cellfull": "CellFull"}
-FALLBACKS = ("celltrim", "cellfull")  # tried in turn when Auto can't open a DVD
+# CellTrim is saved as "2" (what MakeMKV itself writes). It's the only fallback: MakeMKV's CellFull
+# is CellWalk (what Auto tries first) followed by CellTrim, so CellTrim is what opens such discs.
+# Other values aren't documented, so Shelfrip never writes them.
+MODES = {"celltrim": "2"}
+NAMES = {"celltrim": "CellTrim"}
+FALLBACKS = ("celltrim",)  # tried in turn when Auto can't open a DVD
 REG_PATH = r"Software\MakeMKV"
 NOTE = "makemkv_dvd_mode.json"
 

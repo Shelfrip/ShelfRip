@@ -265,9 +265,8 @@ has a **Library** menu next to File, so you can send any disc to any library.
 **"No disc drives found".** Check that MakeMKV is installed and that Settings › Programs found it.
 If MakeMKV itself says its key has expired, copy the new beta key from the forum (step 1 above).
 
-**A DVD says "Failed to open disc".** Some DVDs only open in one of MakeMKV's other DVD opening
-modes. Shelfrip tries CellTrim and then CellFull on its own before it gives up, and puts your
-MakeMKV setting back afterwards (Settings › Ripping › **Try other DVD opening modes**). If it still
+**A DVD says "Failed to open disc".** Some DVDs only open in MakeMKV's CellTrim DVD opening mode.
+Shelfrip tries CellTrim on its own before it gives up, and puts your MakeMKV setting back afterwards (Settings › Ripping › **Try other DVD opening modes**). If it still
 fails, clean the disc or try another drive.
 
 **A drive is missing from the Home tab, or its discs don't rip.** It may be hidden: look for it under

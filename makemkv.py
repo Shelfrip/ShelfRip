@@ -187,7 +187,7 @@ def run_makemkv(cfg: dict, args: list[str], logfile: Path | None = None,
     through that too (that's how a rip could sit at 83% with nothing written). on_phase(name) gets
     what MakeMKV is doing meanwhile ("Opening Blu-ray disc", "Analyzing seamless segments", ...).
     on_line(line, proc) sees every other line as it arrives (used to stop a disc early on read errors).
-    dvd_mode ("celltrim", "cellfull") opens a DVD in that MakeMKV DVD opening mode (dvd_mode.py):
+    dvd_mode ("celltrim") opens a DVD in that MakeMKV DVD opening mode (dvd_mode.py):
     the user's own mode is put back as soon as MakeMKV has opened the disc."""
     cmd = [cfg["makemkvcon_path"], "-r", "--progress=-same"] + args
     import dvd_mode as dvdmode
