@@ -12,6 +12,7 @@ catch { console.log("skipped: this Node has no node:sqlite (needs 22.5 or later)
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const worker = (await import(pathToFileURL(path.join(ROOT, "server", "worker.js")).href)).default;
+const board = await import(pathToFileURL(path.join(ROOT, "server", "leaderboard.js")).href);
 
 // just enough of D1: prepare().bind().first()/all()/run(), batch(); counts the queries asked
 function d1(db) {
@@ -71,6 +72,19 @@ function filing(n, { accepted = false, extraName = "Making Of", comName = "", tm
     ],
   };
 }
+// ---- the leaderboard
+const KEY = n => String(n).padStart(32, "0");
+const MONTH = new Date().toISOString().slice(0, 7);
+const totals = (discs, each = 90) => ({ xp: discs * each, discs, month: MONTH, month_xp: each, month_discs: 1 });
+const join = (env, n, name, t = totals(10)) => call(env, "POST", "/v1/leaderboard", { key: KEY(n), name, ...t });
+const update = (env, n, t) => call(env, "POST", "/v1/leaderboard", { key: KEY(n), ...t });
+const shown = async (env, period = "all") => (await call(env, "GET", "/v1/leaderboard?period=" + period)).body.entries;
+async function asAdmin(env, p, body, token = "admin") {
+  const res = await worker.fetch(new Request("http://db.test/v1/admin/" + p, { method: body ? "POST" : "GET",
+    headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: body && JSON.stringify(body) }), env, {});
+  return { status: res.status, body: await res.json() };
+}
+
 const look = env => call(env, "GET", `/v1/disc?h=${HASH}`);
 const main = ans => ans.titles.find(t => t.role === "main");
 
@@ -333,6 +347,161 @@ const tests = {
     const { disc_key: _k, ...got } = five;
     assert.deepEqual(got, want);
     assert.equal(got.submitters, 2);
+  },
+
+  async "leaderboard: joining, updating, renaming and leaving"() {
+    const env = freshEnv();
+    const a = await join(env, 1, "  Disc   Hoarder ", totals(10));
+    assert.deepEqual([a.status, a.body], [200, { ok: true, name: "Disc Hoarder", status: "listed", rank: 1, total: 1, month_rank: 1, month_total: 1 }]);
+    assert.equal((await join(env, 2, "Zoë", totals(50))).body.rank, 1);
+    assert.deepEqual(await shown(env), [
+      { id: 2, place: 1, name: "Zoë", level: 10, rank: "Curator", xp: 4500, discs: 50 },
+      { id: 1, place: 2, name: "Disc Hoarder", level: 4, rank: "Collector", xp: 900, discs: 10 }]);
+    // the same totals again change nothing, new ones replace the old, and lower ones are believed too
+    for (const d of [10, 10, 60, 55]) assert.equal((await update(env, 1, totals(d))).status, 200);
+    assert.deepEqual((await shown(env)).map(e => [e.name, e.discs]), [["Disc Hoarder", 55], ["Zoë", 50]]);
+    assert.equal((await join(env, 1, "Boxset Betty", totals(55))).body.name, "Boxset Betty");
+    assert.equal((await shown(env)).length, 2);
+    for (let i = 0; i < 2; i++)
+      assert.equal((await call(env, "POST", "/v1/leaderboard/remove", { key: KEY(1) })).status, 200);
+    assert.deepEqual((await shown(env)).map(e => e.name), ["Zoë"]);
+    assert.equal((await update(env, 1, totals(56))).status, 410);  // an update can't bring it back
+    assert.equal((await shown(env)).length, 1);
+  },
+
+  async "leaderboard: nothing private is stored or shown"() {
+    const env = freshEnv();
+    await call(env, "POST", "/v1/submit", filing(1));
+    await call(env, "POST", "/v1/leaderboard", { key: KEY(1), name: "Nick", ...totals(3), install_id: install(1), title: "The Matrix" });
+    const row = await env.DB.prepare("SELECT * FROM leaderboard").first();
+    const kept = JSON.stringify(row);
+    for (const secret of [KEY(1), install(1), "Matrix", "10.0."]) assert.ok(!kept.includes(secret), secret);
+    const disc = await env.DB.prepare("SELECT install FROM submissions").first();
+    assert.ok(!kept.includes(disc.install));
+    assert.deepEqual(Object.keys((await shown(env))[0]).sort(), ["discs", "id", "level", "name", "place", "rank", "xp"]);
+  },
+
+  async "leaderboard: this month"() {
+    const env = freshEnv();
+    await join(env, 1, "Old Hand", { ...totals(100), month_xp: 0, month_discs: 0 });
+    await join(env, 2, "Newcomer", { ...totals(5), month_xp: 450, month_discs: 5 });
+    await join(env, 3, "Wrong Clock", { ...totals(7), month: "2031-01", month_xp: 90, month_discs: 1 });
+    assert.deepEqual((await shown(env, "month")).map(e => [e.place, e.name, e.xp, e.discs]), [[1, "Newcomer", 450, 5]]);
+    assert.equal((await shown(env)).length, 3);
+    await env.DB.prepare("UPDATE leaderboard SET month = '2020-01'").run();  // a month later
+    assert.deepEqual(await shown(env, "month"), []);
+  },
+
+  async "leaderboard: totals the app can't produce are refused"() {
+    const env = freshEnv();
+    for (const bad of [{ xp: 49, discs: 1 }, { xp: 5001, discs: 1 }, { xp: 100, discs: 0 }, { xp: -50, discs: -1 }, { xp: 90.5, discs: 1 },
+                       { xp: "90", discs: 1 }, { xp: undefined }, { month_discs: 11, month_xp: 990 }, { month_xp: 901 }, { xp: 1e12, discs: 1e10 }])
+      assert.equal((await join(env, 1, "Nick", { ...totals(10), ...bad })).status, 400, JSON.stringify(bad));
+    assert.equal((await call(env, "POST", "/v1/leaderboard", { key: "short", name: "Nick", ...totals(1) })).status, 400);
+    assert.equal((await shown(env)).length, 0);
+    assert.equal((await join(env, 1, "Nick", { xp: 0, discs: 0, month: MONTH, month_xp: 0, month_discs: 0 })).status, 200);
+    assert.equal((await shown(env)).length, 0);  // joined before filing anything: listed from the first disc
+  },
+
+  async "leaderboard: unlikely totals wait for an admin, keeping the last accepted ones"() {
+    const env = freshEnv();
+    const first = await join(env, 1, "Big Shelf", totals(1501));
+    assert.deepEqual([first.body.status, first.body.rank], ["waiting", undefined]);
+    assert.equal((await join(env, 2, "All Extras", totals(20, 451))).body.status, "waiting");
+    assert.equal((await join(env, 3, "One Box Set", totals(1, 960))).body.status, "listed");
+    await join(env, 4, "Jumper", totals(10));
+    assert.equal((await update(env, 4, totals(111))).body.status, "held");
+    assert.deepEqual((await shown(env)).map(e => [e.name, e.discs]), [["One Box Set", 1], ["Jumper", 10]]);
+
+    assert.equal((await asAdmin(env, "leaderboard", null, "nope")).status, 403);
+    const q = (await asAdmin(env, "leaderboard")).body.entries;
+    assert.deepEqual(q.map(e => e.name).sort(), ["All Extras", "Big Shelf", "Jumper"]);
+    const jumper = q.find(e => e.name === "Jumper");
+    assert.deepEqual([jumper.discs, jumper.pending.discs, jumper.why], [10, 111, "101 new discs since the last update"]);
+    for (const e of q) assert.equal((await asAdmin(env, "leaderboard", { id: e.id, action: "accept" })).status, 200);
+    assert.deepEqual((await shown(env)).map(e => [e.name, e.discs]),
+      [["Big Shelf", 1501], ["Jumper", 111], ["All Extras", 20], ["One Box Set", 1]]);
+    assert.equal((await asAdmin(env, "leaderboard")).body.entries.length, 0);
+    assert.equal((await update(env, 2, totals(21, 451))).body.status, "listed");  // its average was accepted
+    assert.equal((await update(env, 2, totals(200, 451))).body.status, "held");   // a jump still isn't
+    assert.equal((await update(env, 2, totals(22, 451))).body.status, "listed");  // put right: no longer held
+  },
+
+  async "leaderboard: nicknames"() {
+    const env = freshEnv();
+    await join(env, 1, "Zoë Reel");
+    for (const same of ["zoe reel", "ZOE-REEL", "Z.o.e. Reel"]) assert.equal((await join(env, 2, same)).status, 409, same);
+    assert.equal((await join(env, 1, "zoe reel")).status, 200);  // your own, written differently
+    for (const ok of ["J.R. Smith", "Ann-Marie O'Neil", "光盘收藏家", "Дисковод", "हिन्दी", "4K Dave", "Scunthorpe", "Mr. Grape", "Modern Mike", "Therapist Tim"])
+      assert.equal(board.cleanName(ok).error, undefined, ok);
+    for (const bad of ["", "x", "a".repeat(25), "see evil.com", "http://x", "me@mail", "<b>hi</b>", "...", "\u202Eabc", "a\u0301\u0301\u0301\u0301b",
+                       "Shelfrip Team", "She1frip", "Admin", "Official Bob", "h1tl3r fan", "a nazi", null, {}])
+      assert.ok(board.cleanName(bad).error, String(bad));
+    assert.equal((await join(env, 3, "Admin")).status, 422);
+  },
+
+  async "leaderboard: reports only tell the admin, who can hide, rename or delete"() {
+    const env = freshEnv();
+    await join(env, 1, "Rude Name");
+    const from = (ip, id = 1) => worker.fetch(new Request("http://db.test/v1/leaderboard/report", { method: "POST",
+      headers: { "CF-Connecting-IP": ip }, body: JSON.stringify({ id }) }), env, {});
+    for (const ip of ["10.1.1.1", "10.1.1.1", "10.1.1.2"]) assert.equal((await from(ip)).status, 200);
+    assert.equal((await asAdmin(env, "leaderboard")).body.entries[0].reports, 2);  // one each
+    assert.equal((await shown(env)).length, 1);
+    for (let i = 0; i < 8; i++) await from("10.1.1.1", 50 + i);
+    assert.equal((await from("10.1.1.1", 99)).status, 429);
+
+    await asAdmin(env, "leaderboard", { id: 1, action: "dismiss" });
+    assert.equal((await asAdmin(env, "leaderboard")).body.entries.length, 0);
+    await asAdmin(env, "leaderboard", { id: 1, action: "rename", name: "Nicer Name" });
+    assert.equal((await shown(env))[0].name, "Nicer Name");
+    assert.equal((await update(env, 1, totals(11))).body.name, "Nicer Name");  // the app hears about it
+    await asAdmin(env, "leaderboard", { id: 1, action: "hide" });
+    assert.equal((await shown(env)).length, 0);
+    assert.equal((await update(env, 1, totals(12))).body.status, "hidden");
+    assert.equal((await asAdmin(env, "leaderboard?all=1")).body.entries.length, 1);
+    await asAdmin(env, "leaderboard", { id: 1, action: "show" });
+    assert.equal((await shown(env)).length, 1);
+    await asAdmin(env, "leaderboard", { id: 1, action: "delete" });
+    assert.equal((await update(env, 1, totals(12))).status, 410);
+    assert.equal((await asAdmin(env, "leaderboard", { id: 1, action: "hide" })).status, 404);
+  },
+
+  async "leaderboard: daily limits, and removal is never limited"() {
+    const env = freshEnv();
+    await join(env, 1, "Busy");
+    for (let i = 0; i < 9; i++) assert.equal((await update(env, 1, totals(10))).status, 200);
+    assert.equal((await update(env, 1, totals(10))).status, 429);
+    assert.equal((await call(env, "POST", "/v1/leaderboard/remove", { key: KEY(1) })).status, 200);
+    await join(env, 2, "Taken");
+    const from = (n, name = "New " + n) => worker.fetch(new Request("http://db.test/v1/leaderboard", { method: "POST",
+      headers: { "CF-Connecting-IP": "10.2.2.2" }, body: JSON.stringify({ key: KEY(n), name, ...totals(1) }) }), env, {});
+    for (let i = 0; i < 12; i++) assert.equal((await from(11, i % 2 ? "Admin" : "Taken")).status, i % 2 ? 422 : 409);  // picking a nickname is free
+    for (let n = 10; n < 15; n++) assert.equal((await from(n)).status, 200);
+    assert.equal((await from(15)).status, 429);
+  },
+
+  async "leaderboard: same levels and ranks as the app"() {
+    const py = fs.readFileSync(path.join(ROOT, "progress.py"), "utf8");
+    const ranks = [...py.match(/^RANKS = \[([^\]]*)\]/m)[1].matchAll(/\((\d+), "([^"]+)"\)/g)].map(m => [Number(m[1]), m[2]]);
+    assert.deepEqual(board.RANKS, ranks);
+    for (let n = 1; n < 200; n++) {
+      const start = 50 * n * (n - 1);
+      assert.equal(board.levelFor(start), n);
+      if (n > 1) assert.equal(board.levelFor(start - 1), n - 1);
+    }
+  },
+
+  async "once a day: old counters and silent entries are cleared"() {
+    const env = freshEnv();
+    await join(env, 1, "Gone Quiet");
+    await join(env, 2, "Still Here");
+    await env.DB.prepare("UPDATE leaderboard SET updated = updated - 366 * 86400 WHERE id = 1").run();
+    await env.DB.prepare("INSERT INTO limits VALUES ('old', '2026-01-01', 5)").run();
+    const today = (await env.DB.prepare("SELECT COUNT(*) n FROM limits").first()).n - 1;
+    await worker.scheduled({}, env);
+    assert.deepEqual((await shown(env)).map(e => e.name), ["Still Here"]);
+    assert.equal((await env.DB.prepare("SELECT COUNT(*) n FROM limits").first()).n, today);
   },
 
   async "a disc that was only read counts half, and says so"() {

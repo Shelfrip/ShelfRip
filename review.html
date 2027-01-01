@@ -317,6 +317,9 @@ dialog.disc .fb{display:grid;gap:12px;padding:22px;width:100%}
 dialog.disc .fb h2{margin:0;font:700 20px/1.2 var(--head)}
 dialog.disc .fb label{display:grid;gap:5px;font-size:13px;color:var(--muted)}
 dialog.disc .fb input[type=text],dialog.disc .fb textarea{width:100%;box-sizing:border-box;font:inherit}
+dialog.disc .bprev{width:100%;border-collapse:collapse;font-size:13px}
+dialog.disc .bprev :is(th,td){text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+dialog.disc .bprev :is(th,td:first-child,small){color:var(--muted);font-weight:400}
 dialog.disc .fb textarea{min-height:120px;resize:vertical}
 dialog.disc .fb .chk{display:flex;gap:8px;align-items:center;color:var(--ink)}
 #dlgres .result{display:flex;gap:4px 10px;align-items:center;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)}
@@ -1621,7 +1624,7 @@ function showTab(t){
   $("#list").classList.toggle("hide", t !== "review");
   $("#settingsTab").classList.toggle("hide", t !== "settings");
   $("#libraryTab").classList.toggle("hide", t !== "library");
-  if (t === "library"){ renderShelf(); loadLibrary(false); loadReport(false); loadSeasons(); loadProgress(false).then(() => TAB === "library" && renderShelf()); }
+  if (t === "library"){ renderShelf(); loadLibrary(false); loadReport(false); loadSeasons(); loadBoard(); loadProgress(false).then(() => TAB === "library" && renderShelf()); }
   $("#scan").classList.toggle("hide", t !== "review");
   $("#importbtn").classList.toggle("hide", t !== "review");
   $("#sub").classList.toggle("hide", t !== "review");
@@ -2297,7 +2300,9 @@ function renderShelf(){
       <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><circle cx="17" cy="9" r="2.5"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M15 15c3 0 6 2 6 5"/></svg>
       <div style="flex:1 1 360px;display:grid;gap:4px"><h2 style="margin:0;font-size:18px">${c.shared ? `You've shared ${c.shared} disc${c.shared === 1 ? "" : "s"} with other collectors` : "Help other collectors"}</h2>
         <span style="color:var(--muted)">${esc(sharingMessage(c, g.sharing ?? SHARING))}</span></div>
-    </section>`;
+    </section>
+    <div id="boardBox"></div>`;
+  drawBoard();
   renderColl($("#collBox", el), g, seen);
   renderSeasons($("#seasonBox", el));
   el.dataset.n = c.discs;
@@ -2771,6 +2776,7 @@ const SET_GROUPS = [
     ["phone_notify_url", "Phone alerts", "An ntfy.sh topic address, for example https://ntfy.sh/your-topic. Install the ntfy app and subscribe to the same topic."],
     ["brrr_notify_url", "brrr alerts", "Paste the shared or device webhook from the brrr app (https://api.brrr.now/v1/…). Keep it private: anyone with the link can send notifications to your devices.", {link:"https://brrr.now/docs/", linkText:"brrr setup"}],
   ]},
+  {id:"board", name:"Public leaderboard", icon:"M5 21V11h4v10M10 21V4h4v17M15 21v-7h4v7", intro:"Optional: show your XP and discs filed next to other collectors on shelfrip.com.", items:[]},
   {id:"app", name:"Shelfrip", icon:"M4 4h16v12H4zM8 20h8", intro:"", items:[
     ["job_total_discs", "Your goal", "How many discs you plan to rip, for the ring on the Home tab. 0 = no goal.", {unit:"discs", short:1}],
     ["app_window", "Open in its own window", "Instead of a browser tab."],
@@ -2899,6 +2905,7 @@ function renderSettings(){
         <h2>${esc(g.name)}</h2>${g.intro ? `<p class="intro">${esc(g.intro)}</p>` : ""}
         <div class="sgroup">${basic.map(m => setField(rows[m[0]], m)).join("")}</div>
         ${g.id === 'names' ? '<div id="provider-preferences"></div>' : ''}
+        ${g.id === "board" ? `<div id="board" aria-live="polite"></div>` : ""}
         ${g.id === "supporting" ? `<div class="row"><button id="support-missing">Fill missing files in existing shows</button><button id="support-replace">Replace supporting files…</button><button id="support-stop" disabled>Stop</button></div><p class="help">Uses the selected options for all configured TV libraries. Existing shows need a TMDB ID in their folder name or tvshow.nfo. Videos are never renamed or replaced.</p><div id="support-status" role="status" aria-live="polite"></div>` : ""}
         ${g.id === "app" && (SETS.platform || "").startsWith("linux") ? `<div class="srow"><div class="lbl"><label for="login-start">Start Shelfrip when I sign in</label><div class="help">Runs in the background at graphical login. ${SETS.desktop?.installed ? "" : "Install the Linux package to enable this."}</div></div><div class="ctl"><input type="checkbox" id="login-start" ${SETS.desktop?.start_at_login ? "checked" : ""} ${SETS.desktop?.installed ? "" : "disabled"}></div></div>` : ""}
         ${adv.length ? `<button class="advtoggle" id="advt" aria-expanded="${SHOWADV}">${SHOWADV ? "Hide" : "Show"} more options (${adv.length})</button>
@@ -2913,6 +2920,7 @@ function renderSettings(){
     </div>`;
   el.querySelectorAll("[data-g]").forEach(b => b.onclick = () => { SETGROUP = b.dataset.g; renderSettings(); });
   if(g.id==='names')loadProviderPreferences(el);
+  if (g.id === "board") loadBoard();
   if ($("#advt", el)) $("#advt", el).onclick = () => { SHOWADV = !SHOWADV; renderSettings(); };
   el.querySelectorAll("[data-change]").forEach(b => b.onclick = () => { const i = $("#s_" + b.dataset.change, el); i.classList.remove("hide"); i.focus(); b.remove(); });
   el.querySelectorAll("[data-k]").forEach(i => i.onchange = () => saveOne(i));
@@ -3054,6 +3062,97 @@ async function loadSettings(){
   };
 })();
 
+// ------------------------------------------------------------------ the public leaderboard
+// Off until you press Join in the window that shows exactly what will be public.
+let BOARD = null;
+function boardLine(j){
+  const n = x => Number(x).toLocaleString();
+  if (j.status === "gone") return "Your entry isn't on the leaderboard any more. Change your nickname to join again, or turn this off.";
+  if (j.status === "hidden") return "Your entry has been hidden by the people who run Shelfrip. If that seems wrong, email support@shelfrip.com.";
+  if (j.status === "waiting") return "Your entry will appear once someone has checked it. That happens with very large shelves and unusual scores.";
+  const at = [j.rank ? `#${n(j.rank)} of ${n(j.total)} all time` : "", j.month_rank ? `#${n(j.month_rank)} of ${n(j.month_total)} this month` : ""].filter(Boolean).join(" · ");
+  return (at || "You'll appear once you've filed a disc") + "." + (j.status === "held" ? " Your latest numbers are waiting to be checked, so the page shows the ones before." : "");
+}
+// The row everyone will see, filled in from your own shelf.
+function boardPreview(name, mine, g){
+  const row = (label, xp, n) => `<tr><td>${label}</td><td><b>${esc(name || "Your nickname")}</b></td><td>${esc(g.rank)} <small>(level ${g.level})</small></td><td>${xp.toLocaleString()}</td><td>${n.toLocaleString()}</td></tr>`;
+  return `<table class="bprev"><tr><th></th><th>Nickname</th><th>Rank</th><th>XP</th><th>Discs</th></tr>
+    ${row("All time", mine.xp, mine.discs)}${mine.month_discs ? row("This month", mine.month_xp, mine.month_discs) : ""}</table>`;
+}
+function boardSettings(j){
+  if (j.error || !j.available) return `<p class="${j.error ? "err" : "intro"}">${esc(j.error || "There's no Shelfrip server set up in this copy.")}</p>`;
+  return `<div class="sgroup"><div class="srow sw"><div class="lbl"><label for="boardon">Join the public leaderboard</label>
+      <div class="help">Publishes a nickname, your collector rank, XP and how many discs you've filed. Never your titles, files or library. You'll see exactly what's shown before you join, and turning it off deletes your entry.</div></div>
+      <label class="switch bare"><input type="checkbox" id="boardon" ${j.joined ? "checked" : ""}><span class="tog"></span><span class="sr">Join the public leaderboard</span></label></div>
+    ${j.joined ? `<div class="srow"><div class="lbl"><label>Your nickname</label><div class="help">${esc(boardLine(j))} Updated once a day.</div></div>
+      <div class="ctl"><b>${esc(j.name)}</b><button id="boardname">Change</button><a href="${esc(j.url)}" target="_blank" rel="noopener">See the leaderboard</a></div></div>` : ""}</div>
+    ${j.leaving ? `<p class="intro">Your entry couldn't be deleted yet because the Shelfrip server didn't answer. Shelfrip keeps trying until it's gone.</p>` : ""}
+    <p class="intro">Separate from sharing discs: joining doesn't turn that on, and the server can't look up which discs belong to a nickname. Scores are counted by each person's own copy of Shelfrip, so they're for fun.</p>`;
+}
+async function loadBoard(){
+  try { BOARD = await api("/api/leaderboard"); } catch(e){ BOARD = {error: e.message}; }
+  drawBoard();
+}
+function drawBoard(){
+  const el = $("#board");
+  if (el && BOARD){
+    el.innerHTML = boardSettings(BOARD);
+    const on = $("#boardon", el);
+    if (on) on.onchange = async () => {
+      if (on.checked){ on.checked = false; boardDialog(); return; }  // on only once you've pressed Join
+      if (!confirm("Leave the public leaderboard? Your entry and nickname are deleted from it.")){ on.checked = true; return; }
+      on.disabled = true;
+      const r = await api("/api/leaderboard", {action: "leave"}).catch(e => ({error: e.message}));
+      if (r.error){ toast("Couldn't leave the leaderboard", r.error); return loadBoard(); }
+      BOARD = r; drawBoard();
+      if (!r.leaving) toast("You've left the leaderboard", "Your entry has been deleted. The page catches up within an hour.");
+    };
+    if ($("#boardname", el)) $("#boardname", el).onclick = boardDialog;
+  }
+  const box = $("#boardBox");
+  if (box) box.innerHTML = BOARD && BOARD.joined ? `<section class="panel" style="display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin-top:20px">
+      <div style="flex:1 1 360px;display:grid;gap:4px"><h2 style="margin:0;font-size:18px">Public leaderboard: ${esc(BOARD.name)}</h2>
+        <span style="color:var(--muted)">${esc(boardLine(BOARD))}</span></div>
+      <a href="${esc(BOARD.url)}" target="_blank" rel="noopener">See the leaderboard</a></section>` : "";
+}
+async function boardDialog(){
+  const j = BOARD, rename = !!j.joined;
+  await loadProgress(false);
+  if (!j.mine || !PROG || PROG.none){ toast("Set up your rip folder first", "Your score comes from the discs you've filed, and Shelfrip can't find the rip folder."); return; }
+  let d = $("#boarddlg");
+  if (!d){ d = document.createElement("dialog"); d.id = "boarddlg"; d.className = "disc"; document.body.appendChild(d); }
+  d.innerHTML = `<form class="fb" method="dialog">
+    <h2>${rename ? "Change your nickname" : "Join the public leaderboard"}</h2>
+    <label>Nickname<input type="text" id="bname" maxlength="24" autocomplete="off" spellcheck="false" value="${esc(j.name || "")}" placeholder="2 to 24 characters"></label>
+    <span style="color:var(--muted);font-size:13px">Anyone can see it, so don't use your real name.</span>
+    <div style="font-size:13px">This is what everyone will see:</div>
+    <div id="bprev" style="overflow-x:auto"></div>
+    <span style="color:var(--muted);font-size:13px">Updated once a day with your totals, including discs you filed before joining. Your titles, files and library are never sent. Turn it off in Settings at any time and your entry is deleted.</span>
+    <div id="bmsg" role="alert" style="font-size:13px"></div>
+    <div class="row"><button class="primary" id="bgo" type="submit">${rename ? "Save" : "Join"}</button><button id="bx" type="button">Cancel</button></div></form>`;
+  const name = $("#bname", d), draw = () => { $("#bprev", d).innerHTML = boardPreview(name.value.trim(), j.mine, PROG); };
+  name.oninput = () => { $("#bmsg", d).textContent = ""; draw(); }; draw();
+  $("#bx", d).onclick = () => d.close();
+  $("form", d).onsubmit = async e => {
+    e.preventDefault();
+    if (!name.value.trim()){ name.focus(); return; }
+    $("#bgo", d).disabled = true; $("#bmsg", d).textContent = rename ? "Saving…" : "Joining…";
+    const r = await api("/api/leaderboard", {action: "join", name: name.value.trim()}).catch(e => ({error: e.message}));
+    if (r.error){ $("#bgo", d).disabled = false; $("#bmsg", d).innerHTML = `<span class="err">${esc(r.error)}</span>`; name.focus(); return; }
+    d.close(); BOARD = r; drawBoard();
+    toast(rename ? "Nickname changed" : r.status === "waiting" ? "You've joined the leaderboard" : "You're on the leaderboard", boardLine(r));
+  };
+  d.showModal(); name.focus();
+}
+// Held and reported entries, in the feedback inbox below
+function boardInbox(list){
+  const n = x => Number(x).toLocaleString(), score = t => `${n(t.xp)} XP, ${n(t.discs)} discs`;
+  return list.map(e => `<div class="ti" style="display:grid;gap:3px"><div class="row" style="gap:8px;align-items:baseline"><b>${esc(e.name)}</b>
+      <small style="color:var(--muted)">${e.shown ? `shown with ${esc(score(e))}` : "not shown yet"}</small><span style="flex:1"></span>
+      ${e.pending ? `<button data-bact="accept" data-bid="${e.id}">Accept</button>` : ""}${e.reports ? `<button data-bact="dismiss" data-bid="${e.id}">It's fine</button>` : ""}
+      <button data-bact="rename" data-bid="${e.id}">Rename…</button><button data-bact="hide" data-bid="${e.id}">Hide</button><button data-bact="delete" data-bid="${e.id}">Delete</button></div>
+      <span style="font-size:13px">${[e.pending ? `Waiting: ${esc(score(e.pending))} (${esc(e.why || "")}).` : "", e.reports ? `Reported by ${e.reports === 1 ? "one visitor" : `${n(e.reports)} visitors`}.` : ""].filter(Boolean).join(" ")}</span></div>`).join("");
+}
 // Feedback inbox: only on the copy that deployed the disc database (it has server/.secrets.json)
 let INBOXALL = false;
 async function loadInbox(el){
@@ -3079,7 +3178,19 @@ async function loadInbox(el){
     <button id="inball" style="margin-top:6px">${INBOXALL ? "Hide done" : "Show done too"}</button>
     <div class="lbl" style="margin-top:16px"><label>Wrong answers people reported</label>
       <div class="help">The disc database already counts these against the answer. Two installs agreeing on another answer replaces it.</div></div>
-    <div class="tidy" style="margin-top:8px">${rp || `<div style="color:var(--muted);font-size:13px">None.</div>`}</div>`}</div>`;
+    <div class="tidy" style="margin-top:8px">${rp || `<div style="color:var(--muted);font-size:13px">None.</div>`}</div>
+    <div class="lbl" style="margin-top:16px"><label>Leaderboard entries to check</label>
+      <div class="help">Unlikely scores wait here while the page keeps showing the last accepted ones. Reported entries stay up until you decide.</div></div>
+    <div class="tidy" style="margin-top:8px">${boardInbox(j.leaderboard || []) || `<div style="color:var(--muted);font-size:13px">None.</div>`}</div>`}</div>`;
+  el.querySelectorAll("[data-bact]").forEach(b => b.onclick = async () => {
+    const e = j.leaderboard.find(x => x.id === +b.dataset.bid), action = b.dataset.bact, ask = {id: e.id, action};
+    if (action === "rename"){ ask.name = prompt(`New nickname for ${e.name}:`, e.name); if (!ask.name) return; }
+    if (action === "delete" && !confirm(`Delete ${e.name} from the leaderboard? They can join again.`)) return;
+    b.disabled = true;
+    const r = await api("/api/inboxboard", ask).catch(x => ({error: x.message}));
+    if (r.error) toast("That didn't work", r.error);
+    loadInbox(el);
+  });
   el.querySelectorAll("[data-done]").forEach(b => b.onclick = async () => { b.disabled = true; await api("/api/inbox", {id: +b.dataset.done, done: b.dataset.v === "1"}); loadInbox(el); });
   el.querySelectorAll("[data-logs]").forEach(b => b.onclick = async () => {
     b.disabled = true; const was = b.textContent; b.textContent = "Downloading…";

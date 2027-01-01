@@ -255,7 +255,8 @@ def tmdb_check(key: str, wait: float = 0, base: str = "") -> dict | None:
 
 
 BACKUP_DIR_NAME = "backups"
-DATA_FILES = ("config.json", "disc_catalog.db", "learned_labels.json", "shared.json", "recap.json", "provider_preferences.json")
+DATA_FILES = ("config.json", "disc_catalog.db", "learned_labels.json", "shared.json", "recap.json", "provider_preferences.json",
+              "leaderboard.json")
 
 
 def backup(data_dir: Path, rip_root: Path | None, keep: int = 7) -> Path | None:

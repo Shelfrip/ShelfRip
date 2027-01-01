@@ -55,6 +55,7 @@ A quick map of the code:
 | `extras.py`, `discdb.py`, `crosscheck.py` | Naming extras, recognising known discs, and second opinions from other databases |
 | `review.py`, `filing_io.py` | Review/job coordination and verified media transfers |
 | `community.py`, `server/` | The shared disc database: the client and the Cloudflare Worker |
+| `leaderboard.py`, `server/leaderboard.js`, `site/leaderboard.html` | The opt-in public leaderboard: the client, the server side and the page |
 | `contribute.py` | Sharing a disc with the database without ripping it |
 | `naming.py`, `paths.py` | File names for each media server, and where Shelfrip keeps its own files |
 | `plex.py` | Asking Plex to scan new files and checking it matched them |

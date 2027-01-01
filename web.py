@@ -9,6 +9,7 @@ import os
 import socket
 import sys
 import threading
+import urllib.error
 import urllib.parse
 import urllib.request
 from http.server import ThreadingHTTPServer
@@ -18,6 +19,7 @@ import desktop
 from desktop_lifecycle import Lifecycle
 import health
 import identify
+import leaderboard
 import library_browser
 import paths
 import progress
@@ -81,7 +83,14 @@ def make_handler(services: WebServices):
                         rp = community.admin("reports", cfg)
                     except Exception as exc:
                         return self.send(200, {"admin": True, "error": f"Couldn't reach the disc database: {exc}"})
-                    return self.send(200, {"admin": True, "feedback": fb.get("feedback", []), "reports": rp.get("reports", [])})
+                    try:
+                        board = community.admin("leaderboard", cfg).get("entries", [])
+                    except Exception:
+                        board = []  # a server from before the leaderboard: the rest of the inbox still works
+                    return self.send(200, {"admin": True, "feedback": fb.get("feedback", []), "reports": rp.get("reports", []),
+                                           "leaderboard": board})
+                if u.path == "/api/leaderboard":
+                    return self.send(200, leaderboard.view({**rip_all.DEFAULT_CONFIG, **JOB_DEFAULTS, **services.read_config()}))
                 if u.path == "/api/tidy":
                     return self.send(200, tidy.scan(review.RIP_ROOT, services.lifecycle.busy_labels()))
                 if u.path == "/api/seasons":
@@ -210,6 +219,28 @@ def make_handler(services: WebServices):
                 b = self.body()
                 try:
                     return self.send(200, community.admin("feedback", cfg, {"id": int(b.get("id") or 0), "done": bool(b.get("done", True))}))
+                except Exception as exc:
+                    return self.send(200, {"error": str(exc)})
+            if u.path == "/api/leaderboard":  # join (or change your nickname), or leave
+                cfg = {**rip_all.DEFAULT_CONFIG, **JOB_DEFAULTS, **services.read_config()}
+                b = self.body()
+                try:
+                    if b.get("action") == "join":
+                        return self.send(200, leaderboard.join(b.get("name"), cfg))
+                    if b.get("action") == "leave":
+                        return self.send(200, leaderboard.leave(cfg))
+                    return self.send(400, {"error": "Unknown action."})
+                except leaderboard.Problem as exc:
+                    return self.send(200, {"error": str(exc)})
+            if u.path == "/api/inboxboard":  # a held or reported leaderboard entry: accept, dismiss, hide, rename or delete
+                import community
+                cfg = {**rip_all.DEFAULT_CONFIG, **JOB_DEFAULTS, **services.read_config()}
+                b = self.body()
+                try:
+                    return self.send(200, community.admin("leaderboard", cfg, {"id": int(b.get("id") or 0),
+                        "action": str(b.get("action") or ""), **({"name": str(b["name"])} if b.get("name") else {})}))
+                except urllib.error.HTTPError as exc:
+                    return self.send(200, {"error": leaderboard.message(exc)})
                 except Exception as exc:
                     return self.send(200, {"error": str(exc)})
             if u.path == "/api/inboxlogs":  # download the logs a problem report carried, and open them

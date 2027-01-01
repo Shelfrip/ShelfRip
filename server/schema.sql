@@ -69,3 +69,24 @@ CREATE TABLE IF NOT EXISTS feedback (
   logs     TEXT                -- the latest rips' logs, if they chose to send them (gzip, base64)
 );
 CREATE INDEX IF NOT EXISTS feedback_created ON feedback(created);
+
+-- The opt-in public leaderboard (leaderboard.js). Not linked to the tables above in any way.
+CREATE TABLE IF NOT EXISTS leaderboard (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,  -- public, for the page's Report button; never reused
+  key         TEXT NOT NULL UNIQUE,   -- salted hash of the entry's own random key (not the install id)
+  name        TEXT NOT NULL,
+  name_key    TEXT NOT NULL UNIQUE,   -- the nickname without case, accents, spaces or punctuation
+  xp          INTEGER NOT NULL,       -- the last accepted totals, as the app counted them
+  discs       INTEGER NOT NULL,
+  month       TEXT NOT NULL,          -- YYYY-MM the next two are for
+  month_xp    INTEGER NOT NULL,
+  month_discs INTEGER NOT NULL,
+  shown       INTEGER NOT NULL,       -- 0: new, and its first totals are waiting for an admin
+  hidden      INTEGER NOT NULL DEFAULT 0,  -- 1: hidden by an admin
+  trusted     INTEGER NOT NULL DEFAULT 0,  -- 1: an admin accepted unlikely totals from it before
+  pending     TEXT,                   -- JSON totals waiting for an admin, and why
+  why         TEXT,
+  reports     INTEGER NOT NULL DEFAULT 0,
+  joined      INTEGER NOT NULL,
+  updated     INTEGER NOT NULL        -- last heard from; removed after a year of silence
+);

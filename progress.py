@@ -225,6 +225,7 @@ def compute(rip_root: Path, goal_total: int = 0) -> dict:
                 "hours": round(sum(x["minutes"] for x in w) / 60, 1), "extras": sum(x["extras"] for x in w),
                 "days": sum(1 for x in w if x["discs"]),
                 "titles": [s["title"] for s in spines if str(s["filed_at"])[:10] in span][-8:]}
+    this_month = today.isoformat()[:7]
     monday = today - dt.timedelta(days=today.weekday())
     recap = {"this": week(monday), "last": week(monday - dt.timedelta(days=7))}
     goals = [{"key": g, "label": label, "have": round(min(t[g], target)), "need": target, "bonus": bonus,
@@ -240,6 +241,7 @@ def compute(rip_root: Path, goal_total: int = 0) -> dict:
         "goals": goals, "counts": {**c, "hours": round(c["minutes"] / 60, 1)},
         "total": goal_total, "badges": badges, "ranks": ranks, "spines": spines[-120:],
         "today": t["discs"], "week": recap,
+        "month": {"month": this_month, **{k: sum(v[k] for d, v in days.items() if d.startswith(this_month)) for k in ("xp", "discs")}},
     }
     _CACHE.update(t=time.time(), key=key, data=data)
     return data

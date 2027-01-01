@@ -335,6 +335,22 @@ Nothing about you, your files or your library is sent. Your install is identifie
 which is stored only as a salted hash. The whole database can be downloaded (CC0) from `/v1/export`.
 The server code, and how answers are decided, are in [server/](server/).
 
+## The public leaderboard
+
+Optional, and off until you join. In Settings > Public leaderboard you can put your score on
+[shelfrip.com/leaderboard](https://shelfrip.com/leaderboard) under a nickname. Before you press Join,
+Shelfrip shows you the exact row everyone will see: your nickname, collector rank, XP and discs filed,
+in total and this month. Discs you filed before joining count.
+
+Your totals are sent at most once a day. Titles, file names and your library never are, and the entry
+has its own random key instead of the id used for sharing discs, so the server can't look up which
+discs belong to a nickname. Turning the setting off deletes your entry. If you no longer have that copy
+of Shelfrip, email [support@shelfrip.com](mailto:support@shelfrip.com) and we'll delete it for you.
+Entries that haven't been heard from in a year are deleted too.
+
+Scores come from each person's own copy of Shelfrip, so they aren't verified. Impossible ones are
+refused, and unlikely ones wait until someone has looked at them.
+
 ## Where the names come from
 
 - [TMDB](https://www.themoviedb.org/): movie and episode names and numbers (always the main source).
