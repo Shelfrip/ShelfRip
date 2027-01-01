@@ -7,6 +7,8 @@ Thanks for wanting to help. You don't need to write code to make Shelfrip better
 - **File discs with sharing on.** Every disc you file teaches the shared disc database what's on it,
   so the next person's rip of the same disc is named right first time. It's in Settings, and you
   were asked during setup.
+- **Share discs you've already ripped.** Put one in and click **Share without ripping** on its drive
+  card. It takes a minute or two, needs no disk space and doesn't touch your library.
 - **Report wrong names.** If Shelfrip picked the wrong movie, put episodes in the wrong order or
   named an extra wrong, [tell us which disc](https://github.com/Shelfrip/ShelfRip/issues/new?template=1-wrong-name.yml).
   These are the most useful reports there are.
@@ -53,6 +55,7 @@ A quick map of the code:
 | `extras.py`, `discdb.py`, `crosscheck.py` | Naming extras, recognising known discs, and second opinions from other databases |
 | `review.py`, `filing_io.py` | Review/job coordination and verified media transfers |
 | `community.py`, `server/` | The shared disc database: the client and the Cloudflare Worker |
+| `contribute.py` | Sharing a disc with the database without ripping it |
 | `naming.py`, `paths.py` | File names for each media server, and where Shelfrip keeps its own files |
 | `plex.py` | Asking Plex to scan new files and checking it matched them |
 | `split.py` | Splitting TV discs by chapter with MKVToolNix |

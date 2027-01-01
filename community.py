@@ -27,6 +27,9 @@ Each filing also says what Shelfrip itself suggested before you reviewed it: whi
 season (sent only when you picked another), and for each title whether you changed it ("changed").
 That shows whether a wrong answer was Shelfrip's guess or someone's edit, so the namer can be fixed.
 
+A disc can also be shared without ripping it (contribute.py). That sends the same things to
+/v1/contribute, less any title you marked "Not sure", and the database counts each title as half a vote.
+
 The server is in server/ (a Cloudflare Worker); its address is paths.COMMUNITY_URL, or
 "community_url" in config.json.
 """
@@ -315,6 +318,8 @@ def submission(plan: dict, disc: dict, cfg: dict) -> dict | None:
     proposed = plan.get("proposed") if isinstance(plan.get("proposed"), dict) else {}
     out = []
     for it in plan.get("items", []):
+        if it.get("unsure"):
+            continue  # a scan's title you haven't said what it is (contribute.py)
         t = by_file.get(it.get("source"), {})
         row = _title_row(it, t)
         if not row:
@@ -444,6 +449,48 @@ def save_feedback_logs(fid: int, cfg: dict) -> dict:
         return {"error": f"Couldn't get the logs ({exc})"}
 
 
+def _note_pioneer(plan: dict, body: dict) -> None:
+    """Remembered for the Pioneer badge: nobody had added this disc before you."""
+    try:
+        import progress
+        d = body["disc"]
+        progress.note_shared("h:" + d["content_hash"] if d["content_hash"] else "s:" + d["signature"],
+                             first=SOURCE not in str(plan.get("match_source") or ""))
+    except Exception as exc:
+        applog.warn("community.share", "could not record the shared disc for the Pioneer badge",
+                    title=plan.get("title"), error=exc)
+
+
+def contribute(plan: dict, disc: dict, cfg: dict, log=print) -> dict:
+    """Send a disc that was read but not ripped (contribute.py), and wait for the answer.
+    Returns {ok, titles, kept} or {error}. kept: you'd shared a real rip of it, which stands."""
+    base = base_url(cfg)
+    if not base:
+        return {"error": "There's no disc database set up in this copy of Shelfrip."}
+    if not cfg.get("share_discs", True):
+        return {"error": "Sharing is off. Turn on “Share what I file” in Settings first."}
+    if plan.get("kind") not in ("movie", "tv") or not plan.get("tmdb_id"):
+        return {"error": "The database needs to know what this disc is: pick the movie or show from TMDB first."}
+    body = submission(plan, disc, cfg)
+    if not body:
+        return {"error": "Every title is marked “Not sure”. Say what at least one of them is first."}
+    if not (body["disc"]["content_hash"] or body["disc"]["signature"]):
+        return {"error": "This disc couldn't be fingerprinted, so the database couldn't recognise it again."}
+    try:
+        r = _http(f"{base}/v1/contribute", body)
+    except urllib.error.HTTPError as exc:
+        return {"error": "The disc database doesn't take discs that weren't ripped yet. Try again later." if exc.code == 404
+                else "Too many discs shared from here today. Try again tomorrow." if exc.code == 429
+                else f"The disc database said no ({exc.code})."}
+    except Exception as exc:
+        return {"error": f"Couldn't reach the disc database ({exc}). Check your internet connection."}
+    log(f"Shared {plan.get('title')} with the Shelfrip disc database (read, not ripped).")
+    if not r.get("kept"):
+        report(plan, body, cfg, log)
+    _note_pioneer(plan, body)
+    return {"ok": True, "titles": len(body["titles"]), "kept": bool(r.get("kept"))}
+
+
 def share(plan: dict, disc: dict, cfg: dict, log=print) -> None:
     """Send one filed disc in the background. Never holds up or fails filing."""
     base = base_url(cfg)
@@ -458,14 +505,7 @@ def share(plan: dict, disc: dict, cfg: dict, log=print) -> None:
             _http(f"{base}/v1/submit", body)
             log(f"Shared {plan.get('title')} with the Shelfrip disc database.")
             report(plan, body, cfg, log)
-            try:  # remembered for the Pioneer badge: nobody had added this disc before you
-                import progress
-                d = body["disc"]
-                progress.note_shared("h:" + d["content_hash"] if d["content_hash"] else "s:" + d["signature"],
-                                     first=SOURCE not in str(plan.get("match_source") or ""))
-            except Exception as exc:
-                applog.warn("community.share", "could not record the shared disc for the Pioneer badge",
-                            title=plan.get("title"), error=exc)
+            _note_pioneer(plan, body)
         except Exception as exc:
             log(f"(couldn't share {plan.get('title')} with the Shelfrip disc database: {exc})")
     threading.Thread(target=run, daemon=True).start()

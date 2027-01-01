@@ -32,6 +32,7 @@ from pathlib import Path
 import filing_io
 from filing_io import same_volume, _mp4_length, _length
 
+import contribute
 import handbrake
 import identify
 import naming
@@ -309,7 +310,7 @@ def _plan_new_folders() -> int:
             plan["planned_at"] = time.time()
             save_plan(folder, plan)
             n += 1
-            if CFG.get("subtitle_check") and plan.get("kind") == "tv" and plan.get("tmdb_id"):
+            if CFG.get("subtitle_check") and plan.get("kind") == "tv" and plan.get("tmdb_id") and not plan.get("scan_only"):
                 queue_subcheck(folder)
     return n
 
@@ -383,7 +384,7 @@ def _subcheck_worker() -> None:
 def subcheck_view(folder: Path, plan: dict) -> dict | None:
     """What the Review tab shows: the check's state, its findings, and per video (and part)
     which episode the dialogue says it is."""
-    if not CFG.get("subtitle_check") or plan.get("kind") != "tv" or not plan.get("tmdb_id"):
+    if not CFG.get("subtitle_check") or plan.get("kind") != "tv" or not plan.get("tmdb_id") or plan.get("scan_only"):
         return None
     rep = subcheck_report(folder, plan)
     if rep is None:
@@ -539,6 +540,8 @@ def confidence(plan: dict) -> list[str]:
     """Why this disc needs your review before filing. Empty = everything was matched with
     confidence, so it can be filed automatically."""
     why = []
+    if plan.get("scan_only"):
+        return ["nothing was ripped, so there's nothing to file: check the titles, then share them"]
     if plan.get("hold"):
         why.append("you chose to review it")
     if plan.get("edited"):
@@ -590,6 +593,8 @@ def refresh_warnings(plan: dict) -> None:
 
 def start_filing(folder: Path, plan: dict) -> list[str]:
     """Check and start filing a disc. Returns the problems if it can't be filed."""
+    if plan.get("scan_only") or contribute.is_scan(folder):
+        return ["This disc was read, not ripped, so there's nothing to file. Share it instead, or rip it."]
     plan.pop("job", None)
     plan.pop("folder", None)
     plan.pop("auto", None)
@@ -1663,6 +1668,22 @@ class Handler(BaseHTTPRequestHandler):
                 refresh_warnings(plan)
                 save_plan(folder, plan)
                 return self.send(200, {"ok": True})
+            if u.path == "/api/contribute":  # a disc that was read, not ripped: send it to the shared database
+                disc = read_disc_info(folder)
+                if not disc.get("scan_only"):
+                    return self.send(400, {"error": "This disc was ripped. File it, and it's shared then."})
+                plan = b["plan"]
+                plan.pop("job", None)
+                plan.pop("folder", None)
+                plan.update(edited=True, scan_only=True)
+                save_plan(folder, plan)  # your answers are kept if the database can't be reached
+                r = contribute.finish(folder, plan, disc, CFG)
+                if r.get("ok"):
+                    JOBS[folder.name] = {"state": "done", "current": "Shared", "note": r["message"]}
+                    _forget_progress()
+                    if CFG.get("eject_after_filing", True):
+                        threading.Thread(target=eject_disc, args=(disc,), daemon=True).start()
+                return self.send(200, r)
             if u.path == "/api/startover":  # throw away the names and work them out again
                 return self.send(200, start_over(folder))
             if u.path == "/api/stopfiling":  # a filing that's stuck, or that you changed your mind about
@@ -1678,9 +1699,11 @@ class Handler(BaseHTTPRequestHandler):
                                                     "minute (or restart Shelfrip if it doesn't clear)."})
                 info = read_disc_info(folder)
                 shutil.rmtree(folder)
+                if info.get("scan_only"):
+                    contribute.note_drive(info, "shared", "Read, not ripped. The scan was discarded.")
                 note = eject_disc(info) if CFG.get("eject_after_filing", True) else ""
                 JOBS[folder.name] = {"state": "done", "current": "Discarded",
-                                     "note": "Rip deleted" + (f"; disc {note[8:]} ejected" if note else "")}
+                                     "note": ("Scan deleted" if info.get("scan_only") else "Rip deleted") + (f"; disc {note[8:]} ejected" if note else "")}
                 return self.send(200, {"ok": True})
             if u.path == "/api/rematch":
                 if b.get("preview") and not TMDB:
