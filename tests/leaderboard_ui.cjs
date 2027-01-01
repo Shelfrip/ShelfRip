@@ -1,0 +1,25 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+const html=fs.readFileSync(path.join(__dirname,'../review.html'),'utf8');
+const ctx={};
+vm.createContext(ctx);
+vm.runInContext(html.slice(html.indexOf('const esc ='),html.indexOf('const safe =')),ctx);
+vm.runInContext(html.slice(html.indexOf('let BOARD = null'),html.indexOf('async function loadBoard(')),ctx);
+vm.runInContext(html.slice(html.indexOf('function boardInbox('),html.indexOf('// Feedback inbox: only on')),ctx);
+const off=ctx.boardSettings({available:true,joined:false});
+assert(off.includes('id="boardon"')&&!off.includes('checked')&&!off.includes('boardname'));
+const on=ctx.boardSettings({available:true,joined:true,name:'<b>Nick</b>',status:'listed',rank:3,total:9,url:'https://shelfrip.com/leaderboard'});
+assert(on.includes('checked')&&on.includes('#3 of 9 all time')&&on.includes('&lt;b&gt;Nick')&&!on.includes('<b>Nick'));
+assert(ctx.boardSettings({available:true,leaving:true}).includes('keeps trying'));
+assert(!ctx.boardSettings({available:false}).includes('boardon'));
+assert.match(ctx.boardLine({status:'held',rank:1,total:2}),/#1 of 2 all time\. Your latest numbers are waiting/);
+assert.match(ctx.boardLine({status:'waiting'}),/will appear once/);
+assert.match(ctx.boardLine({status:'listed'}),/once you've filed a disc\./);
+const mine={xp:1200,discs:12,month_xp:0,month_discs:0},row=ctx.boardPreview('<i>x',mine,{rank:'Collector',level:5});
+assert(row.includes('&lt;i&gt;x')&&row.includes('1,200')&&row.includes('Collector')&&!row.includes('This month'));
+const box=ctx.boardInbox([{id:4,name:'<u>',shown:1,xp:900,discs:10,pending:{xp:9990,discs:111},why:'101 new discs',reports:2}]);
+for(const a of ['accept','dismiss','rename','hide','delete'])assert(box.includes(`data-bact="${a}" data-bid="4"`));
+assert(box.includes('&lt;u&gt;')&&box.includes('Reported by 2 visitors'));
+// the public page must never put a nickname into HTML
+const page=fs.readFileSync(path.join(__dirname,'../site/leaderboard.html'),'utf8');
+assert(!/innerHTML|insertAdjacentHTML|document\.write/.test(page));
+console.log('Leaderboard: settings, position, preview and inbox passed.');

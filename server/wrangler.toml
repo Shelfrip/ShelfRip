@@ -2,6 +2,10 @@ name = "shelfrip-db"
 main = "worker.js"
 compatibility_date = "2025-06-01"
 
+# Once a day: clears old rate-limit counters and leaderboard entries not heard from in a year.
+[triggers]
+crons = ["17 9 * * *"]
+
 [[d1_databases]]
 binding = "DB"
 database_name = "shelfrip"

@@ -31,6 +31,10 @@ press Enter to leave it out, and delete the `TMDB_KEY` line to be asked again). 
 | `GET /v1/export` | Every disc's agreed answer as one JSON file (CC0) |
 | `GET /v1/stats` | How many discs, submissions and installs |
 | `GET /v1/tmdb/<path>?...` | TMDB's API with Shelfrip's shared key (`TMDB_KEY` secret), for installs without a key of their own. Only the calls the app makes (`search/movie`, `search/tv`, `movie/<id>`, `tv/<id>`, `tv/<id>/season/<n>`, credits, external ids, `configuration`) and their usual parameters are passed on. Answers are cached for a day at Cloudflare, shared by everyone; misses are limited to 3,000 a day per IP. 503 when no key is set |
+| `GET /v1/leaderboard?period=all` or `month` | The public leaderboard: the top 500 entries, cached for half an hour |
+| `POST /v1/leaderboard` | `{key, name?, xp, discs, month, month_xp, month_discs}`. With a `name`: join, or change the nickname. Without: update the totals, 410 if the entry is gone. Answers with the entry's `status` (`listed`, `waiting`, `held` or `hidden`) and its place |
+| `POST /v1/leaderboard/remove` `{key}` | Delete an entry |
+| `POST /v1/leaderboard/report` `{id}` | Tell the admin about an entry. Never hides it |
 | `GET /v1/admin/recent?limit=50` | Latest submissions (header `Authorization: Bearer <ADMIN_TOKEN>`) |
 | `POST /v1/admin/block` `{install, why}` | Hide everything from one install (first 12 characters of its id as shown in `recent`) |
 | `POST /v1/admin/hide` `{id, hidden}` | Hide or show one submission |
@@ -39,9 +43,11 @@ press Enter to leave it out, and delete the `TMDB_KEY` line to be asked again). 
 | `GET /v1/admin/feedback` | Feedback, newest first (`?all=1` includes ones marked done) |
 | `GET /v1/admin/feedback/logs?id=N` | The logs one report carried (gzip + base64); the list shows `logs_size` |
 | `POST /v1/admin/feedback` `{id, done}` | Mark feedback done |
+| `GET /v1/admin/leaderboard` | Leaderboard entries that are held or reported (`?all=1`: every entry) |
+| `POST /v1/admin/leaderboard` `{id, action, name?}` | `accept` held totals, `dismiss` reports, `hide`, `show`, `rename` or `delete` |
 
-On the PC that deployed the database (the one with `.secrets.json`), Shelfrip shows the feedback
-and the reports in Settings > Shelfrip.
+On the PC that deployed the database (the one with `.secrets.json`), Shelfrip shows the feedback,
+the reports and the leaderboard entries to check in Settings > Shelfrip.
 
 ## How answers are decided
 
@@ -68,6 +74,23 @@ and the reports in Settings > Shelfrip.
 - Each install counts once per disc (filing the same disc again replaces your earlier submission).
   Rate limits: 200 submissions a day per install, 400 per IP.
 
+## The leaderboard
+
+`leaderboard.js`, in a table of its own. It's opt-in, and not linked to the disc database: an entry
+belongs to a random key the app makes when someone joins, not to their install id.
+
+- The app sends its current totals and each update replaces the last, so retries and restored backups
+  can't add up. The level and rank are worked out here from the XP.
+- Refused: totals the app can't produce (under 50 or over 5,000 XP per disc, a month above the all-time
+  total), and nicknames that are taken, contain a link or a blocked word, or sound like Shelfrip staff.
+- Held for an admin, with the last accepted totals still shown: over 450 XP per disc on average (1,200
+  with fewer than 20 discs), more than 100 new discs or 45,000 new XP since the last update, or a first
+  entry with over 1,500 discs. Once an admin has accepted an entry, its average isn't questioned again.
+- Limits: 10 changes a day per entry, and per IP 5 new entries, 10 reports and 200 calls.
+- An entry not heard from in a year is deleted. The app checks in monthly.
+
+Once a day (`crons` in `wrangler.toml`) the Worker deletes those, and rate-limit counters older than two days.
+
 ## Privacy
 
 Stored per submission: the disc's fingerprint, label and name as printed on the disc, its format,
@@ -75,7 +98,10 @@ what it was identified as, and per title the playlist, length, size, chapter cou
 category chosen, whether it was accepted as shown, and its tracks (video codec and size; each audio
 track's language, codec, channels and commentary name; each subtitle's language and forced flag).
 No subtitle text is sent. Install ids and IP addresses are only kept as salted hashes; IPs only inside daily
-rate-limit counters. No file paths, folder names, library details, keys or personal names.
+rate-limit counters, which are deleted after two days. No file paths, folder names, library details, keys or personal names.
+
+Stored per leaderboard entry: the nickname, XP and discs filed (all time and this month), when it
+joined and was last updated, and a salted hash of its key.
 
 ## Local testing
 

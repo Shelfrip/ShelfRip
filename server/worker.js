@@ -17,6 +17,10 @@
 //   GET  /v1/stats            counts
 //   GET  /v1/tmdb/<path>      TMDB's API with Shelfrip's own key (TMDB_KEY secret), so the app works
 //                             without a key of its own. Only the calls the app makes; cached a day
+//   GET  /v1/leaderboard?period=all|month   the opt-in public leaderboard (see leaderboard.js)
+//   POST /v1/leaderboard      join it, change your nickname or update your totals
+//   POST /v1/leaderboard/remove  {key}: take your entry off it
+//   POST /v1/leaderboard/report  {id}: tell the admin about an entry
 //   GET  /v1/admin/recent     latest submissions          (Authorization: Bearer ADMIN_TOKEN)
 //   POST /v1/admin/block      {install, why}: hide everything from one install
 //   POST /v1/admin/hide       {id, hidden}: hide or show one submission
@@ -25,9 +29,13 @@
 //   GET  /v1/admin/feedback   feedback, newest first (?all=1 includes ones marked done)
 //   POST /v1/admin/feedback   {id, done}: mark feedback done (or not)
 //   GET  /v1/admin/feedback/logs?id=N   the logs a problem report carried (gzip, base64)
+//   GET  /v1/admin/leaderboard   entries held or reported (?all=1: all of them)
+//   POST /v1/admin/leaderboard   {id, action: accept|dismiss|hide|show|rename|delete, name}
 //
-// Nothing personal is stored: install ids and IPs are only kept as salted hashes (SALT secret),
-// IPs only inside daily rate-limit counters.
+// Nothing personal is stored with a disc: install ids and IPs are only kept as salted hashes (SALT
+// secret), IPs only inside daily rate-limit counters, which are cleared after two days.
+
+import { leaderboard } from "./leaderboard.js";
 
 const MAX_BODY = 256 * 1024;
 // a problem report can carry the latest rips' logs (gzip, base64): MakeMKV's title list and rip log
@@ -63,6 +71,10 @@ export default {
       if (url.pathname === "/v1/disc" && req.method === "GET") return await lookup(url, env);
       if (url.pathname === "/v1/export" && req.method === "GET") return await exportAll(req, env, ctx);
       if (url.pathname === "/v1/stats" && req.method === "GET") return await stats(env);
+      if (url.pathname === "/v1/leaderboard" && req.method === "GET") return await BOARD.page(req, url, env, ctx);
+      if (url.pathname === "/v1/leaderboard" && req.method === "POST") return await BOARD.save(req, env);
+      if (url.pathname === "/v1/leaderboard/remove" && req.method === "POST") return await BOARD.remove(req, env);
+      if (url.pathname === "/v1/leaderboard/report" && req.method === "POST") return await BOARD.report(req, env);
       if (url.pathname.startsWith("/v1/tmdb/") && req.method === "GET") return await tmdb(req, url, env, ctx);
       if (url.pathname.startsWith("/v1/admin/")) return await admin(req, url, env);
       return json({ error: "not found" }, 404);
@@ -71,6 +83,12 @@ export default {
       console.error(e && e.stack || e);
       return json({ error: "server error" }, 500);
     }
+  },
+  // Once a day (wrangler.toml: crons)
+  async scheduled(event, env) {
+    const before = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+    await env.DB.prepare("DELETE FROM limits WHERE day < ?").bind(before).run();
+    await BOARD.tidy(env);
   },
 };
 
@@ -92,6 +110,8 @@ const today = () => new Date().toISOString().slice(0, 10);
 const now = () => Math.floor(Date.now() / 1000);
 const str = (v, n = 200) => (v === null || v === undefined) ? "" : String(v).slice(0, n).trim();
 const int = v => Number.isFinite(Number(v)) && v !== "" && v !== null ? Math.trunc(Number(v)) : null;
+
+const BOARD = leaderboard({ json, Refusal, bump, sha, body });
 
 // ------------------------------------------------------------------ submit
 
@@ -502,6 +522,7 @@ async function admin(req, url, env) {
   const auth = req.headers.get("Authorization") || "";
   if (!env.ADMIN_TOKEN || auth !== "Bearer " + env.ADMIN_TOKEN) throw new Refusal("forbidden", 403);
   const p = url.pathname.slice("/v1/admin/".length);
+  if (p === "leaderboard") return await BOARD.admin(req, url, env);
   if (p === "recent" && req.method === "GET") {
     const limit = Math.min(200, int(url.searchParams.get("limit")) || 50);
     const { results } = await env.DB.prepare(

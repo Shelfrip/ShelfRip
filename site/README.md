@@ -1,6 +1,7 @@
 # shelfrip.com
 
-The one-page website at https://shelfrip.com. Plain HTML, no build step.
+The website at https://shelfrip.com. Plain HTML, no build step. `leaderboard.html` is the opt-in public
+leaderboard at https://shelfrip.com/leaderboard, which reads its entries from the server in `server/`.
 
 Hosted on GitHub Pages: `.github/workflows/site.yml` publishes this folder whenever it changes on
 `main` (Settings › Pages › Source: GitHub Actions). `CNAME` holds the custom domain. The domain's DNS

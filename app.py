@@ -14,6 +14,7 @@ import urllib.request
 import desktop
 import health
 import identify
+import leaderboard
 import paths
 import review
 import rip_all
@@ -88,6 +89,10 @@ def make_problem_report() -> Path:
 
 def check_update() -> None:
     updates.check_update(_read_config(), UPDATE)
+
+
+def _full_config() -> dict:
+    return {**rip_all.DEFAULT_CONFIG, **JOB_DEFAULTS, **_read_config()}
 
 
 def _read_config(strict: bool = False) -> dict:
@@ -191,6 +196,7 @@ def main() -> None:
     RUNTIME.ripper = Ripper(review=review, notify=notify, weekly_recap=weekly_recap,
                     setup_check=setup_check, job_stats=job_stats, rips_in_progress=rips_in_progress)
     threading.Thread(target=check_update, daemon=True).start()
+    leaderboard.start(_full_config)
     try:
         if review.RIP_ROOT.exists():
             print("Naming new rips...")

@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Leaderboard · Shelfrip</title>
+<meta name="description" content="Shelfrip collectors who chose to share their score.">
+<meta name="robots" content="noindex">
+<link rel="canonical" href="https://shelfrip.com/leaderboard">
+<meta name="theme-color" content="#0E1014">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect x='3' y='4' width='5' height='18' rx='1.5' fill='%23F2B33D'/%3E%3Crect x='10' y='7' width='5' height='15' rx='1.5' fill='%236C9BFF'/%3E%3Crect x='17' y='5' width='5' height='17' rx='1.5' fill='%234CC38A'/%3E%3Crect x='2' y='23' width='24' height='2.5' rx='1' fill='%23C9D1DC'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#0E1014; --card:#161A21; --card2:#1E232C; --ink:#ECEFF4; --muted:#9AA3B2; --line:#262C36;
+  --accent:#6C9BFF; --gold:#F2B33D;
+  --head:"Space Grotesk","Segoe UI",system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,"Segoe UI",system-ui,sans-serif}
+a{color:var(--accent)}
+.wrap{max-width:820px;margin:0 auto;padding:0 16px}
+header{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:20px 0}
+.brand{display:flex;align-items:center;gap:10px;font-family:var(--head);font-weight:700;font-size:22px;color:var(--ink);text-decoration:none}
+.brand svg{width:30px;height:30px}
+nav a{color:var(--muted);text-decoration:none;font-size:15px}
+nav a:hover{color:var(--ink)}
+h1{font-family:var(--head);letter-spacing:-.015em;line-height:1.15;margin:32px 0 8px;font-size:clamp(30px,5vw,44px)}
+.lead{color:var(--muted);margin:0 0 24px;max-width:640px}
+.tabs{display:inline-flex;gap:4px;padding:4px;background:var(--card);border:1px solid var(--line);border-radius:12px;margin-bottom:16px}
+button{font:inherit;color:var(--ink);background:none;border:0;cursor:pointer}
+.tabs button{padding:7px 16px;border-radius:9px;color:var(--muted);font-weight:500}
+.tabs button[aria-pressed=true]{background:var(--card2);color:var(--ink);font-weight:600}
+.board{border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--card)}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:11px 14px;border-bottom:1px solid var(--line);vertical-align:middle}
+tr:last-child td{border-bottom:0}
+th{color:var(--muted);font-weight:500;font-size:14px}
+.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.place{width:56px;color:var(--muted);font-variant-numeric:tabular-nums}
+.top .place{color:var(--gold);font-weight:600}
+.name{font-weight:600;overflow-wrap:anywhere}
+.rank{color:var(--muted);font-size:14px;white-space:nowrap}
+.rep{color:var(--muted);font-size:13px;padding:4px 6px;border-radius:6px}
+.rep:hover,.rep:focus-visible{color:var(--ink);background:var(--card2)}
+.rep:disabled{cursor:default;background:none}
+.msg{padding:28px 16px;text-align:center;color:var(--muted);margin:0}
+.small{font-size:14px;color:var(--muted)}
+footer{border-top:1px solid var(--line);margin-top:40px;padding:24px 0 48px}
+@media (max-width:560px){th,td{padding:10px 8px}.place{width:36px}td.rank,th.rank{display:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <a class="brand" href="/" aria-label="Shelfrip home">
+      <svg viewBox="0 0 28 28" aria-hidden="true"><rect x="3" y="4" width="5" height="18" rx="1.5" fill="#F2B33D"/><rect x="10" y="7" width="5" height="15" rx="1.5" fill="#6C9BFF"/><rect x="17" y="5" width="5" height="17" rx="1.5" fill="#4CC38A"/><rect x="2" y="23" width="24" height="2.5" rx="1" fill="#C9D1DC"/></svg>
+      Shelfrip
+    </a>
+    <nav><a href="/">About Shelfrip</a></nav>
+  </header>
+  <main>
+    <h1>Leaderboard</h1>
+    <p class="lead">Shelfrip collectors who chose to share their score. XP comes from filing discs, keeping and naming their extras, and meeting daily goals.</p>
+    <div class="tabs" role="group" aria-label="Period">
+      <button type="button" data-period="all" aria-pressed="true">All time</button>
+      <button type="button" data-period="month" aria-pressed="false">This month</button>
+    </div>
+    <div class="board" id="board" aria-live="polite"><p class="msg">Loading…</p></div>
+    <noscript><p class="small">The leaderboard needs JavaScript to load.</p></noscript>
+    <p class="small" id="when"></p>
+  </main>
+  <footer class="small">
+    <p>Scores are counted by each person's own copy of Shelfrip and aren't verified. They're for fun, and there are no prizes.</p>
+    <p>To join, open Settings › Public leaderboard in Shelfrip. Turning it off there deletes your entry. If you no longer have that copy of Shelfrip, email <a href="mailto:support@shelfrip.com">support@shelfrip.com</a> and we'll remove it.</p>
+  </footer>
+</div>
+<script>
+const API = "https://shelfrip-db.shelfrip.workers.dev/v1/leaderboard";
+const board = document.getElementById("board"), when = document.getElementById("when");
+let period = location.hash === "#month" ? "month" : "all";
+
+// Nicknames are other people's text: always set with textContent, never as HTML.
+function el(tag, cls, text){ const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
+function message(text){ board.replaceChildren(el("p", "msg", text)); when.textContent = ""; }
+
+function report(entry){
+  const b = el("button", "rep", "Report");
+  b.type = "button";
+  b.setAttribute("aria-label", "Report " + entry.name);
+  b.onclick = async () => {
+    if (!confirm(`Report "${entry.name}" for an offensive nickname or a fake score?`)) return;
+    b.disabled = true;
+    try {
+      // sent as plain text, so the browser doesn't need to ask the server's permission first
+      const r = await fetch(API + "/report", {method: "POST", body: JSON.stringify({id: entry.id})});
+      b.textContent = r.ok ? "Reported" : r.status === 429 ? "Limit reached" : "Try again";
+      b.disabled = r.ok || r.status === 429;
+    } catch { b.textContent = "Try again"; b.disabled = false; }
+  };
+  return b;
+}
+
+function draw(data){
+  if (!data.entries.length) return message(data.period === "month" ? "Nobody has filed a disc this month yet." : "Nobody has joined yet. You could be first.");
+  const table = el("table"), head = el("tr");
+  for (const [cls, text] of [["place", "#"], ["", "Nickname"], ["rank", "Rank"], ["num", "XP"], ["num", "Discs"], ["", ""]]) head.append(el("th", cls, text));
+  table.append(head);
+  for (const e of data.entries){
+    const row = el("tr", e.place <= 3 ? "top" : ""), last = el("td", "num");
+    last.append(report(e));
+    row.append(el("td", "place", e.place), el("td", "name", e.name), el("td", "rank", `${e.rank} (level ${e.level})`),
+      el("td", "num", e.xp.toLocaleString()), el("td", "num", e.discs.toLocaleString()), last);
+    table.append(row);
+  }
+  board.replaceChildren(table);
+  when.textContent = `Updated ${new Date(data.updated_at).toLocaleString([], {dateStyle: "medium", timeStyle: "short"})}. Each score is sent once a day.`
+    + (data.entries.length >= 500 ? " Showing the top 500." : "");
+}
+
+async function load(){
+  const want = period;
+  document.querySelectorAll("[data-period]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.period === want)));
+  try {
+    const r = await fetch(API + "?period=" + want);
+    if (!r.ok) throw new Error(r.status);
+    const data = await r.json();
+    if (want === period) draw(data);
+  } catch { if (want === period) message("The leaderboard couldn't be loaded. Try again in a few minutes."); }
+}
+document.querySelectorAll("[data-period]").forEach(b => b.onclick = () => {
+  period = b.dataset.period; history.replaceState(null, "", period === "month" ? "#month" : location.pathname); load(); });
+load();
+</script>
+</body>
+</html>
