@@ -59,6 +59,7 @@ from drive_locks import (
 
 # next to the script, or next to Shelfrip.exe when built with PyInstaller
 HERE = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
+import dvd_mode
 import paths
 CONFIG_PATH = paths.CONFIG_PATH
 
@@ -192,9 +193,10 @@ def find_makemkv(cfg: dict) -> str | None:
 
 def run_makemkv(cfg: dict, args: list[str], logfile: Path | None = None,
                 on_progress=None, device: str = "", on_phase=None, timeout: float = 0,
-                on_line=None) -> tuple[int, str]:
+                on_line=None, dvd_mode: str = "") -> tuple[int, str]:
     return makemkv.run_makemkv(cfg, args, logfile, on_progress, device, on_phase, timeout,
-                               processes_by_device=PROCS, attach_process=end_with_us, on_line=on_line)
+                               processes_by_device=PROCS, attach_process=end_with_us, on_line=on_line,
+                               dvd_mode=dvd_mode)
 
 
 def windows_drives() -> list[dict] | None:
@@ -797,6 +799,43 @@ def record_disc_metadata(cfg: dict, device: str, disc: dict, out_dir: Path) -> N
         log(f"{device} TheDiscDB scan skipped: configured scanner was not found or is not executable.")
 
 
+def try_dvd_modes(cfg: dict, drive: dict, src: str, min_len: str, out_dir: Path, info: str,
+                  phase, scan_limit: float) -> tuple[str, str, dict, list[str]]:
+    """A DVD that MakeMKV couldn't open in its usual DVD opening mode: try CellTrim (MakeMKV
+    Preferences > DVD), which opens some discs Auto can't (The Matrix, issue #119).
+    Returns (the mode that worked or "", MakeMKV's output, the disc's titles, the modes tried)."""
+    disc = parse_disc_info(info)
+    tried: list[str] = []
+    if not cfg.get("try_dvd_modes", True):
+        return "", info, disc, tried
+    device, label = drive["device"], drive["disc_label"]
+    import discdb
+    if not dvd_mode.is_dvd(info, discdb.mounted_root(device)):
+        return "", info, disc, tried
+    st = STATUS.setdefault(device, {})
+    own = dvd_mode.read_value()
+    for mode in dvd_mode.FALLBACKS:
+        if st.get("cancel") or own == dvd_mode.MODES[mode]:
+            continue  # cancelled, or that's the mode that just failed
+        name = dvd_mode.NAMES[mode]
+        tried.append(name)
+        log(f"{device} [{label}] MakeMKV couldn't open this DVD; trying its {name} DVD opening mode")
+        st["message"] = f"Couldn't open the DVD, trying MakeMKV's {name} mode"
+        started = time.time()
+        _, out = run_makemkv(cfg, [f"--minlength={min_len}", "info", src], device=device, on_phase=phase,
+                             timeout=scan_limit, dvd_mode=mode)
+        (out_dir / f"makemkv_info_{mode}.txt").write_text(out, encoding="utf-8")
+        found = parse_disc_info(out)
+        if found["titles"]:
+            log(f"{device} [{label}] {name} mode opened the DVD ({len(found['titles'])} titles); ripping "
+                f"in {name} mode. Your MakeMKV setting is left as it was.")
+            (out_dir / "makemkv_info.txt").write_text(out, encoding="utf-8")
+            return mode, out, found, tried
+        if scan_limit and time.time() - started >= scan_limit - 5:
+            break  # MakeMKV sat on the disc for the whole limit: don't hold the drive longer
+    return "", info, disc, tried
+
+
 def rip_disc(cfg: dict, drive: dict) -> dict:
     """Rip one disc: read its titles, leave out duplicates and scene-by-scene copies, rip the
     rest (resuming an interrupted rip), retry titles that came out short, and save
@@ -858,11 +897,15 @@ def rip_disc(cfg: dict, drive: dict) -> dict:
         disc = parse_disc_info(info)
         if not disc["titles"] and scan_limit and scan_secs >= scan_limit - 5 and not st.get("cancel"):
             return scan_stuck(cfg, drive, out_dir, started, scan_secs)  # the second read got stuck
+    open_mode, tried_modes = "", []  # MakeMKV's DVD opening mode for this disc ("" = the user's own)
+    if not disc["titles"] and not st.get("cancel"):
+        open_mode, info, disc, tried_modes = try_dvd_modes(cfg, drive, src, min_len, out_dir, info, phase, scan_limit)
     if not disc["titles"] and not st.get("cancel"):
         # nothing to rip: stop here rather than start MakeMKV on a disc it couldn't open
         problem = makemkv_problem(info)
         msg = ("Nothing was ripped: MakeMKV couldn't read any titles"
                + (f" (it said: {problem})" if problem else "")
+               + (f", also in its {' and '.join(tried_modes)} DVD opening mode{'s' * (len(tried_modes) > 1)}" if tried_modes else "")
                + ". Clean the disc or try another drive, then rip it again.")
         log(f"{device} [{label}] {msg}")
         append_history(cfg, {
@@ -885,6 +928,9 @@ def rip_disc(cfg: dict, drive: dict) -> dict:
         "ripped_at": started.isoformat(timespec="seconds"),
         "min_length_seconds": int(min_len),
     })
+    mode_arg = {"dvd_mode": open_mode} if open_mode else {}  # every MakeMKV run opens the disc again
+    if open_mode:
+        disc["dvd_opening_mode"] = dvd_mode.NAMES[open_mode]
     record_disc_metadata(cfg, device, disc, out_dir)
     n_titles = len(disc["titles"])
     total_min = sum(t.get("duration_seconds", 0) for t in disc["titles"]) // 60
@@ -1003,7 +1049,7 @@ def rip_disc(cfg: dict, drive: dict) -> dict:
             began = time.time() - 2
             r, o = run_makemkv(cfg, [f"--minlength={min_len}", "mkv", src, str(t["title_id"]), str(out_dir)],
                                logfile=out_dir / "rip.log", device=device, on_phase=phase,
-                               on_progress=lambda f, b=before / total, s=share: progress(b + f * s), **ripping)
+                               on_progress=lambda f, b=before / total, s=share: progress(b + f * s), **ripping, **mode_arg)
             claim_new_file(out_dir, t, began, disc)
             before += t.get("size_bytes") or 0
             rc, outs = rc or r, outs + [o]
@@ -1031,7 +1077,7 @@ def rip_disc(cfg: dict, drive: dict) -> dict:
                 f"({scan_secs / 60:.1f} min) before each of {len(todo)} titles")
         rc, rip_out = run_makemkv(
             cfg, [f"--minlength={min_len}", "mkv", src, "all", str(out_dir)],
-            logfile=out_dir / "rip.log", on_progress=progress, device=device, on_phase=phase, **ripping,
+            logfile=out_dir / "rip.log", on_progress=progress, device=device, on_phase=phase, **ripping, **mode_arg,
         )
         if ripfiles.match_files(out_dir, disc, cfg):
             log(f"{device} [{label}] matched the ripped files to their titles by length")
