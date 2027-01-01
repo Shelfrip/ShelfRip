@@ -175,25 +175,45 @@ def end_with_us(proc: subprocess.Popen) -> None:
                     once=True, error=exc)
 
 
+DVD_MODE_HOLD = 600  # seconds the other drives wait at most for a disc opening in another DVD mode
 SAVE_PHASES = {5024, 5017}  # PRGT "Saving all titles to MKV files" / PRGC "Saving to MKV file"
 
 
 def run_makemkv(cfg: dict, args: list[str], logfile: Path | None = None,
                 on_progress=None, device: str = "", on_phase=None, timeout: float = 0, *, processes_by_device: dict, attach_process=end_with_us,
-                on_line=None) -> tuple[int, str]:
+                on_line=None, dvd_mode: str = "") -> tuple[int, str]:
     """Run makemkvcon in robot mode. on_progress(fraction) gets the saving progress only: before it
     saves, every `mkv` run opens and analyses the whole disc again, and MakeMKV's progress bar runs
     through that too (that's how a rip could sit at 83% with nothing written). on_phase(name) gets
     what MakeMKV is doing meanwhile ("Opening Blu-ray disc", "Analyzing seamless segments", ...).
-    on_line(line, proc) sees every other line as it arrives (used to stop a disc early on read errors)."""
+    on_line(line, proc) sees every other line as it arrives (used to stop a disc early on read errors).
+    dvd_mode ("celltrim") opens a DVD in that MakeMKV DVD opening mode (dvd_mode.py):
+    the user's own mode is put back as soon as MakeMKV has opened the disc."""
     cmd = [cfg["makemkvcon_path"], "-r", "--progress=-same"] + args
+    import dvd_mode as dvdmode
     import processes
-    proc = processes.spawn(
-        cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        text=True, encoding="utf-8", errors="replace",
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-    )
+    applied = None
+    if dvd_mode and dvd_mode != "auto":
+        applied = dvdmode.Applied(dvd_mode)
+        applied.apply()
+    elif "disc:9999" not in args:  # listing the drives opens no disc, so it needn't wait
+        dvdmode.wait_turn()
+    try:
+        proc = processes.spawn(
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, encoding="utf-8", errors="replace",
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except BaseException:
+        if applied:
+            applied.release()
+        raise
     attach_process(proc)
+    release_cap = None
+    if applied:  # a disc that never opens mustn't keep the other drives waiting
+        release_cap = threading.Timer(DVD_MODE_HOLD, applied.release)
+        release_cap.daemon = True
+        release_cap.start()
     if timeout:  # e.g. listing the drives: don't wait forever on a drive that's stuck on a bad disc
         # POSIX owns the rip through a supervisor: let it stop the whole process group.
         stop = proc.terminate if sys.platform.startswith("linux") or sys.platform == "darwin" else proc.kill
@@ -208,6 +228,8 @@ def run_makemkv(cfg: dict, args: list[str], logfile: Path | None = None,
     try:
         for line in proc.stdout:  # type: ignore[union-attr]
             line = line.rstrip("\r\n")
+            if applied and dvdmode.opened(line, phase["saving"]):
+                applied.release()
             if line.startswith(("PRGT:", "PRGC:")):
                 _, f = split_robot_line(line)
                 try:
@@ -240,6 +262,9 @@ def run_makemkv(cfg: dict, args: list[str], logfile: Path | None = None,
         if timeout:
             killer.cancel()
         proc.wait()
+        if applied:
+            release_cap.cancel()
+            applied.release()
         proc.stdout.close()
         if device:
             processes_by_device.pop(device, None)

@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
 const html=fs.readFileSync(path.join(__dirname,'../review.html'),'utf8');
 const ctx={discNumberText:()=>'',discNumberSource:()=>'',poster:()=>'',pctOf:()=>0,stateText:()=>'',titleList:()=>'',
-  trackChoices:()=>'',choosing:()=>false,ring:()=>''};
+  trackChoices:()=>'',choosing:()=>false,isScan:()=>false,canShare:()=>false,ring:()=>''};
 vm.createContext(ctx);
 vm.runInContext(html.slice(html.indexOf('const esc ='),html.indexOf('const safe =')),ctx);
 vm.runInContext(html.slice(html.indexOf('function driveCard('),html.indexOf('function queueCards(')),ctx);

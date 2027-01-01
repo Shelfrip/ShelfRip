@@ -25,6 +25,7 @@ press Enter to leave it out, and delete the `TMDB_KEY` line to be asked again). 
 | Call | What it does |
 |---|---|
 | `POST /v1/submit` | One filed disc: `{install_id, app_version, disc: {content_hash, signature, format, label, name}, media: {kind, title, year, tmdb_id, imdb_id, season}, titles: [...]}`. Each title may carry `tracks: {video: {codec, res}, audio: [{lang, codec, ch, commentary, name, core}], subs: [{lang, forced}]}` (up to 24 audio and 48 subtitle tracks) and `accepted: true` when it was filed exactly as this database's answer showed it, and `changed: true` when the person changed what Shelfrip suggested for it. `proposed` (optional): `{known: true}` when they kept Shelfrip's match, or the `{kind, title, year, tmdb_id, season}` Shelfrip suggested when they picked another |
+| `POST /v1/contribute` | One disc that was read but not ripped ("Share without ripping"): the same body as `submit`. Its titles are stored with `scanned: 1`, and it never replaces what the same install sent after a real rip (`{kept: true}`) |
 | `POST /v1/report` | "This disc is not that": `{install_id, disc: {content_hash, signature}, wrong: {kind, tmdb_id, season}, instead: {...}}`. Sent when someone was given a shared answer and filed or re-matched the disc as something else |
 | `POST /v1/feedback` | A message from the app's Feedback button: `{install_id, kind, title, body, contact, app_version, os, logs?}` (20 a day per install; `logs` = the latest rips' logs, gzip + base64, up to 1.4 MB) |
 | `GET /v1/disc?h=<content hash>&s=<signature>` | The agreed answer for a disc, title by title, with vote counts (`votes`: installs, `weight`: weighted votes), the tracks most people saw, and a `confidence` from 0 to 100 for the disc and each title |
@@ -62,6 +63,8 @@ the reports and the leaderboard entries to check in Settings > Shelfrip.
   (`accepted`) counts as half a vote (`ACCEPTED_WEIGHT`); one that was changed, or identified without
   the database, counts as one. A disc where every title was accepted also counts half towards what
   the disc is. Submissions from 1.0.x (which don't say) count fully, as before.
+- A title from a disc that was read but not ripped (`scanned`) also counts as half a vote
+  (`SCANNED_WEIGHT`), as nobody could play it. `scans` on a title says how many of its votes were scans.
 - An answer counts as confirmed once it has two weighted votes (after reports) and nobody outvotes
   it: two people who checked it, or one who did plus two who accepted it. The app still uses an
   unconfirmed answer, but warns on the review page and doesn't file the disc on its own.

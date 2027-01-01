@@ -503,6 +503,46 @@ const tests = {
     assert.deepEqual((await shown(env)).map(e => e.name), ["Still Here"]);
     assert.equal((await env.DB.prepare("SELECT COUNT(*) n FROM limits").first()).n, today);
   },
+
+  async "a disc that was only read counts half, and says so"() {
+    const env = freshEnv();
+    const sent = await call(env, "POST", "/v1/contribute", filing(1));
+    assert.equal(sent.status, 200);
+    assert.equal(sent.body.kept, undefined);
+    let ans = (await look(env)).body;
+    assert.equal(ans.tmdb_id, "603");
+    assert.deepEqual([main(ans).votes, main(ans).weight, main(ans).scans, main(ans).confirmed], [1, 0.5, 1, false]);
+    assert.ok(!("scanned" in main(ans)), "how it was stored stays inside");
+    await call(env, "POST", "/v1/contribute", filing(2));
+    ans = (await look(env)).body;
+    assert.deepEqual([main(ans).weight, main(ans).confirmed], [1, false], "two scans don't confirm");
+    await call(env, "POST", "/v1/submit", filing(3));
+    ans = (await look(env)).body;
+    assert.deepEqual([main(ans).weight, main(ans).scans, main(ans).confirmed], [2, 2, true]);
+  },
+
+  async "scanned can't be claimed or dropped by the body"() {
+    const env = freshEnv();
+    const f = filing(1);
+    f.titles.forEach(t => { t.scanned = 1; });
+    await call(env, "POST", "/v1/submit", f);
+    assert.equal(main((await look(env)).body).weight, 1);
+    const g = filing(2);
+    g.titles.forEach(t => { t.scanned = 0; });
+    await call(env, "POST", "/v1/contribute", g);
+    assert.equal(main((await look(env)).body).weight, 1.5);
+  },
+
+  async "a scan never replaces your real rip, but a real rip replaces your scan"() {
+    const env = freshEnv();
+    await call(env, "POST", "/v1/contribute", filing(1, { extraName: "Scanned" }));
+    await call(env, "POST", "/v1/submit", filing(1, { extraName: "Ripped" }));
+    const again = await call(env, "POST", "/v1/contribute", filing(1, { extraName: "Scanned Again" }));
+    assert.equal(again.body.kept, true);
+    const ans = (await look(env)).body;
+    assert.equal(ans.titles.find(t => t.role === "extra").name, "Ripped");
+    assert.deepEqual([main(ans).votes, main(ans).weight, main(ans).scans], [1, 1, undefined]);
+  },
 };
 
 let failed = 0;

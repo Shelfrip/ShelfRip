@@ -164,8 +164,8 @@ class Watchdog:
                 st.pop("stuck", None)
                 continue
             quiet = now - prev[1]
-            limit = SCAN_LIMIT if state == "scanning" else STALL_LIMIT
-            if state in ("scanning", "ripping") and quiet >= limit:
+            limit = SCAN_LIMIT if state in ("scanning", "reading") else STALL_LIMIT
+            if state in ("scanning", "reading", "ripping") and quiet >= limit:
                 mins = int(quiet // 60)
                 st["stuck"] = (f"Nothing has happened for {mins} minutes. The disc may be dirty or scratched, "
                                "or another program is using the drive." if state == "ripping" else

@@ -320,11 +320,15 @@ def make_handler(services: WebServices):
                     elif act in ("hide_drive", "show_drive"):
                         why = services.lifecycle.ripper.hide_drive(str(b.get("device") or ""), act == "hide_drive")
                         if why:
-                            return self.send(200, {"error": why, **services.lifecycle.ripper.state()})
+                            return self.send(200, {**services.lifecycle.ripper.state(), "error": why})
+                    elif act == "contribute":  # read the disc for the shared database, without ripping it
+                        why = services.lifecycle.ripper.contribute(str(b.get("device") or ""))
+                        if why:
+                            return self.send(200, {**services.lifecycle.ripper.state(), "error": why})
                     elif act == "rip_again":  # rip anyway (already ripped, or already in Plex)
                         dev = str(b.get("device") or "")
                         if any(d["device"] == dev and d.get("filing") for d in services.lifecycle.ripper.state()["drives"]):
-                            return self.send(200, {"error": "That disc is being filed. Wait until it's done.", **services.lifecycle.ripper.state()})
+                            return self.send(200, {**services.lifecycle.ripper.state(), "error": "That disc is being filed. Wait until it's done."})
                         services.lifecycle.ripper.finished.pop(dev, None)
                         services.lifecycle.ripper.held.pop(dev, None)
                         services.lifecycle.ripper.force.add(dev)
