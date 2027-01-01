@@ -10,6 +10,7 @@
 // ("accepted") counts as ACCEPTED_WEIGHT of a vote, so clicking through can't confirm an answer alone.
 //
 //   POST /v1/submit           one filed disc               (rate limited per install and per IP)
+//   POST /v1/contribute       one disc that was read but not ripped: the same body, each title half a vote
 //   POST /v1/report           "this disc is not <answer>"  (counts against that answer)
 //   POST /v1/feedback         a message from the app's Feedback button
 //   GET  /v1/disc?h=..&s=..   the agreed answer for a disc (h = content hash, s = title signature)
@@ -45,6 +46,7 @@ const TMDB_PATHS = /^\/(?:search\/(?:movie|tv)|configuration|movie\/\d{1,9}(?:\/
 const TMDB_PARAMS = new Set(["query", "year", "primary_release_year", "first_air_date_year", "include_adult", "language", "page"]);
 const CONFIRM = 2;              // weighted votes that must agree before an answer counts as confirmed
 const ACCEPTED_WEIGHT = 0.5;    // a title filed exactly as our answer showed it (1 for anything else)
+const SCANNED_WEIGHT = 0.5;     // a title from a disc that was read but never ripped, so nobody played it
 const MAX_AUDIO = 24, MAX_SUBS = 48;
 const ROLES = new Set(["main", "edition", "episode", "extra", "play_all"]);
 const CATEGORIES = new Set(["Featurettes", "Behind the Scenes", "Deleted Scenes", "Interviews", "Scenes",
@@ -58,6 +60,7 @@ export default {
       if (url.pathname === "/" || url.pathname === "/v1") return json({ name: "Shelfrip disc database", version: 1,
         docs: "https://github.com/Shelfrip/ShelfRip/tree/main/server" });
       if (url.pathname === "/v1/submit" && req.method === "POST") return await submit(req, env);
+      if (url.pathname === "/v1/contribute" && req.method === "POST") return await submit(req, env, true);
       if (url.pathname === "/v1/report" && req.method === "POST") return await report(req, env);
       if (url.pathname === "/v1/feedback" && req.method === "POST") return await feedback(req, env);
       if (url.pathname === "/v1/disc" && req.method === "GET") return await lookup(url, env);
@@ -175,7 +178,7 @@ function discKeys(d) {
   return { discKey: hash ? "h:" + hash : "s:" + sig, altKey: hash && sig ? "s:" + sig : null };
 }
 
-async function submit(req, env) {
+async function submit(req, env, scanned = false) {
   const b = await body(req);
   const install = await installOf(b, env);
   const d = b.disc || {}, m = b.media || {};
@@ -186,6 +189,7 @@ async function submit(req, env) {
   if (tmdb && !/^\d+$/.test(tmdb)) throw new Refusal("bad tmdb_id");
   const titles = (Array.isArray(b.titles) ? b.titles : []).slice(0, MAX_TITLES).map(cleanTitle).filter(Boolean);
   if (!titles.length) throw new Refusal("no titles");
+  if (scanned) for (const t of titles) t.scanned = 1;
   // the whole disc filed just as our answer showed it: its say on what the disc is counts less too
   const accepted = titles.every(t => t.accepted) ? 1 : 0;
   // what Shelfrip suggested before review (apps from 1.2 on): {} = the same match, else the one it suggested
@@ -197,6 +201,13 @@ async function submit(req, env) {
   const ip = req.headers.get("CF-Connecting-IP") || "";
   await bump(env, await sha(env.SALT + "|ip|" + ip), PER_IP_PER_DAY);
   await bump(env, install, PER_INSTALL_PER_DAY);
+
+  // a scan never replaces what the same person said after ripping the disc
+  if (scanned) {
+    const mine = await env.DB.prepare("SELECT titles FROM submissions WHERE disc_key = ? AND install = ?")
+      .bind(discKey, install).first();
+    if (mine && JSON.parse(mine.titles).some(t => !t.scanned)) return json({ ok: true, disc_key: discKey, kept: true });
+  }
 
   // what you file now is your answer: drop any report of yours saying this is what the disc *isn't*
   await env.DB.prepare("DELETE FROM reports WHERE disc_key = ? AND install = ? AND kind = ? AND tmdb_id = ? AND IFNULL(season, -1) = ?")
@@ -293,7 +304,7 @@ function dvdKeys() {
 
 const idKey = r => `${r.kind}|${r.tmdb_id}|${r.kind === "tv" ? r.season ?? "" : ""}`;
 
-const weightOf = x => x.accepted ? ACCEPTED_WEIGHT : 1;
+const weightOf = x => x.accepted ? ACCEPTED_WEIGHT : x.scanned ? SCANNED_WEIGHT : 1;
 const round1 = n => Math.round(n * 10) / 10;
 // How sure we are, 0-100, from the weighted votes ahead of everything else: half a vote ahead is 29,
 // one is 50, two (e.g. two people who checked it) is 75, three 88, four 94.
@@ -354,9 +365,10 @@ function consensus(rows, reports = []) {
       used.add(k);
       if (!per.has(k)) per.set(k, new Map());
       const votes = per.get(k), a = answerKey(t);
-      if (!votes.has(a)) votes.set(a, { title: t, n: 0, w: 0, names: new Map(), tracks: [] });
+      if (!votes.has(a)) votes.set(a, { title: t, n: 0, w: 0, scans: 0, names: new Map(), tracks: [] });
       const v = votes.get(a);
       v.n += 1;
+      if (t.scanned) v.scans += 1;
       v.w += weightOf(t);
       if (t.name) v.names.set(t.name, (v.names.get(t.name) || 0) + 1);  // the most-used spelling wins
       if (t.tracks) v.tracks.push(t.tracks);
@@ -368,12 +380,13 @@ function consensus(rows, reports = []) {
     const best = list[0], second = list[1] ? list[1].w : 0;
     const others = list.slice(1).reduce((s, x) => s + x.w, 0);
     const t = { ...best.title };
-    delete t.accepted; delete t.changed; delete t.tracks;
+    delete t.accepted; delete t.changed; delete t.tracks; delete t.scanned;
     if (best.names.size) t.name = [...best.names.entries()].sort((a, b) => b[1] - a[1])[0][0];
     const tracks = commonTracks(best.tracks);
     if (tracks) t.tracks = tracks;
     t.votes = best.n;                                  // installs (what 1.0.x reads)
     t.weight = round1(best.w);                         // weighted votes
+    if (best.scans) t.scans = best.scans;              // how many of those votes came from a scan, not a rip
     t.total = list.reduce((s, x) => s + x.n, 0);
     t.confirmed = best.w >= CONFIRM && best.w > second && discMargin > 0;
     // a title is no surer than the disc it's on: other answers for it and reports against the disc count

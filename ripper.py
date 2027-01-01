@@ -6,6 +6,7 @@ from pathlib import Path
 import threading
 import time
 
+import contribute
 import health
 import identify
 import paths
@@ -86,6 +87,51 @@ class Ripper:
         drive["hidden"] = hidden  # the page shows it now; the next scan agrees
         self.force.discard(device)
         rip_all.log(f"{device} hidden: Shelfrip won't rip from it" if hidden else f"{device} shown again")
+        return ""
+
+    def contribute(self, device: str) -> str:
+        """Read a disc for the shared database without ripping it (contribute.py), in the
+        background. Returns why it can't, or ''."""
+        drive = next((d for d in self.drives if d["device"] == device), None)
+        if not drive or not drive.get("loaded"):
+            return "There's no disc in that drive."
+        if drive.get("audio"):
+            return "The shared disc database is for DVDs and Blu-rays, not music CDs."
+        if drive.get("access_error"):
+            return drive["access_error"]
+        if not self.cfg:
+            return self.error or "Shelfrip is still starting. Try again in a moment."
+        if not self.cfg.get("share_discs", True):
+            return "Sharing is off. Turn on “Share what I file” in Settings first."
+        cfg = dict(self.cfg)
+        with self.review.LOCK:  # the same gate as starting a rip
+            if self.review.UPDATING:
+                return "Shelfrip is updating. Try again after it restarts."
+            if device in self.busy:
+                return "That drive is busy."
+            lock = rip_all.acquire_lock(cfg, drive)
+            if lock is None:
+                return "That drive is being used by another Shelfrip window."
+            self.busy.add(device)
+            self.finished[device] = rip_all.disc_key(drive)  # auto-rip leaves it alone afterwards
+
+        def work():
+            stop = threading.Event()
+            threading.Thread(target=rip_all.heartbeat, args=(lock, stop), daemon=True).start()
+            try:
+                if contribute.scan(cfg, drive):
+                    self.review.plan_new_folders()
+                    self.notify(f"{device}: ready to share", f"{drive['disc_label']} is read. Check its titles on the Review tab, then share it.")
+            except Exception as exc:
+                rip_all.log(f"{device} couldn't read the disc to share it: {exc}")
+                rip_all.STATUS.setdefault(device, {}).update(label=drive["disc_label"], state="error", phase="",
+                                                             message=f"Couldn't read the disc: {exc}")
+            finally:
+                stop.set()
+                lock.unlink(missing_ok=True)
+                self.busy.discard(device)
+                self.wake.set()
+        threading.Thread(target=work, daemon=True).start()
         return ""
 
     def forget_swapped(self, drives: list[dict]) -> None:
@@ -339,14 +385,14 @@ class Ripper:
             st = dict(rip_all.STATUS.get(d["device"], {}))
             st.pop("cancel", None)
             ripping = d["device"] in self.busy
-            if not ripping and st.get("state") in ("scanning", "choosing", "ripping"):
+            if not ripping and st.get("state") in ("scanning", "reading", "choosing", "ripping"):
                 st["state"] = "idle"
             if d.get("access_error") and not ripping:
                 st.update(state="error", message=d["access_error"], label=d["disc_label"])
             drives.append({"device": d["device"], "loaded": d["loaded"], "label": d["disc_label"],
                            "ripping": ripping, "elsewhere": d.get("locked_elsewhere", False),
                            "already": rip_all.same_key(self.finished.get(d["device"]), rip_all.disc_key(d)) and not ripping,
-                           "disc_id": d.get("disc_id") or "",
+                           "disc_id": d.get("disc_id") or "", "audio": bool(d.get("audio")),
                            **{k: v for k, v in st.items() if k != "label"},
                            "rip_label": st.get("label", "")})
         try:

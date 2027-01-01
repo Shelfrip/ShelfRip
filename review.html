@@ -60,6 +60,7 @@ tr.skip td{color:var(--skip)} tr.skip input,tr.skip select.typ{opacity:.45} tr.s
 td.dur{font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--muted)}
 td.src{font-size:12px;color:var(--muted);max-width:160px;overflow-wrap:anywhere}
 td.name input{width:100%}
+.unsure-box{display:inline-flex;gap:6px;align-items:center;cursor:pointer} td.name .unsure-box input{width:auto;margin:0}
 .dest{font-size:12px;color:var(--muted);overflow-wrap:anywhere;margin-top:3px}
 .note{font-size:12px;color:var(--warn)}
 .foot{padding:14px 20px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:var(--card2);border-top:1px solid var(--line)}
@@ -733,7 +734,7 @@ function setType(p, it, v){
   const prefix = safe(p.title + (p.year ? ` (${p.year})` : ""));
   const tag = idTag(p.tmdb_id);
   const was = it.role;
-  it.needs_split = false; delete it.split;
+  it.needs_split = false; delete it.split; delete it.unsure;
   if (v.startsWith("x:")){
     const keepName = was === "extra" || was === "play_all" ? it.name : "";
     it.role = "extra"; it.category = v.slice(2);
@@ -1065,8 +1066,32 @@ function wireKeep(el, p, rerender){
   el.querySelectorAll(".actb").forEach(b => b.onclick = held(() => { BULK_UNDO.delete(p.items); p.items[b.dataset.j].action = b.dataset.v; }));
   el.querySelectorAll(".bulkb").forEach(b => b.onclick = held(() => b.dataset.v === "undo" ? undoAll(p) : setAll(p, b.dataset.v)));
 }
+// A disc that was read, not ripped (contribute.py): what's shared is what you're sure of
+function scanBar(p){
+  const n = p.items.filter(it => it.unsure).length;
+  return `<div class="auto scanbar"><b>Read, not ripped.</b> Check what each title is, then share it with the disc database. Nothing is filed, and your library isn't changed.
+    ${n ? ` ${n} title${n === 1 ? " is" : "s are"} marked “Not sure” and left out. <button class="sureall">I've checked them all</button>` : ""}</div>`;
+}
+function scanLine(it, j){
+  return `<label class="unsure-box"><input type="checkbox" class="unsure" data-j="${j}" ${it.unsure ? "checked" : ""}> Not sure, leave it out</label>`;
+}
+function wireScan(el, p, i, msg, rerender){
+  el.querySelectorAll(".unsure").forEach(b => b.onchange = () => { p.items[b.dataset.j].unsure = b.checked; rerender(); });
+  const all = $(".sureall", el);
+  if (all) all.onclick = () => { p.items.forEach(it => { it.unsure = false; }); rerender(); };
+  const go = $(".contribute", el);
+  if (go) go.onclick = async () => {
+    go.disabled = true; msg.textContent = "Sharing…";
+    let r;
+    try { r = await api("/api/contribute", {folder:p.folder, plan:p}); } catch(e){ r = {error: e.message}; }
+    if (r.error){ msg.innerHTML = `<span class="err">${esc(r.error)}</span>`; go.disabled = false; return; }
+    p.job = {state:"done", current:"Shared", note:r.message}; rerender();
+  };
+}
 function card(p, i){
   const job = p.job;
+  if (job && job.state === "done" && job.current === "Shared") return `<section class="card" id="c${i}"><div class="foot">
+    <span><b>${esc(p.title)}</b>${p.year ? ` (${esc(p.year)})` : ""}: ${esc(job.note || "shared.")}</span></div></section>`;
   if (job && job.state === "done" && job.current !== "Discarded") return `<section class="celebrate" id="c${i}">
     <svg width="52" height="52" viewBox="0 0 56 56" aria-hidden="true"><circle cx="28" cy="28" r="26" fill="var(--ok)"/><path d="M17 29l7 7 15-16" fill="none" stroke="#0E1014" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>
     <div style="flex:1 1 320px;display:grid;gap:4px">
@@ -1077,20 +1102,20 @@ function card(p, i){
     </div>
     <button class="good" data-next>Next disc</button></section>`;
   if (job && job.state === "done") return `<section class="card" id="c${i}"><div class="foot">
-    <span>${esc(p.title)}${p.year ? ` (${esc(p.year)})` : ""}: rip discarded.</span>
+    <span>${esc(p.title)}${p.year ? ` (${esc(p.year)})` : ""}: ${p.scan_only ? "scan" : "rip"} discarded.</span>
     <span style="color:var(--muted)">${job.note ? esc(job.note) : ""}</span></div></section>`;
   if (job && job.state === "running") return filingCard(p, i);
   if (p.kind === "music") return musicCard(p, i);
   const kind = p.kind === "tv" ? "TV" : "Movie";
   const rows = p.items.map((it, j) => {
     const cat = `<select class="typ" data-j="${j}">${typeOptions(p, it)}</select>`;
-    return `<tr class="${it.action === "skip" ? "skip" : ""}">
-      <td><button class="play" data-j="${j}" title="Play" aria-label="Play">▶</button></td>
+    return `<tr class="${it.action === "skip" || p.scan_only && it.unsure ? "skip" : ""}">
+      <td>${p.scan_only ? "" : `<button class="play" data-j="${j}" title="Play" aria-label="Play">▶</button>`}</td>
       <td class="dur">${esc(it.duration)}</td>
       <td><div class="seg" role="group" aria-label="Keep or skip"><button class="actb keep ${it.action==="move"?"on":""}" data-j="${j}" data-v="move" aria-pressed="${it.action==="move"}">Keep</button><button class="actb skip ${it.action==="skip"?"on":""}" data-j="${j}" data-v="skip" aria-pressed="${it.action==="skip"}">Skip</button></div></td>
       <td>${cat}</td>
       <td class="name"><input class="nm" data-j="${j}" value="${esc(it.name)}" ${byEpisode(p, it) ? 'style="display:none"' : ""}>
-        <div class="dest">${it.action==="skip" ? "not filed" : (it.needs_split && it.split) ? `cut into ${it.split.starts.length} episodes (below)` : destinationLine(destOf(p, it))}</div>
+        <div class="dest">${p.scan_only ? scanLine(it, j) : it.action==="skip" ? "not filed" : (it.needs_split && it.split) ? `cut into ${it.split.starts.length} episodes (below)` : destinationLine(destOf(p, it))}</div>
         ${attachLine(p, it, j)}
         ${it.note ? `<div class="note">${esc(it.note)}</div>` : ""}
         ${dialogueLine(p, it, j)}
@@ -1098,7 +1123,7 @@ function card(p, i){
         ${audioLine(it, j)}</td>
       <td class="src">${esc(it.source)}</td></tr>` + (it.needs_split && it.split ? splitRow(p, it, j) : "");
   }).join("");
-  const keep = p.items.reduce((s, it) => s + filesOf(it), 0);
+  const keep = p.items.reduce((s, it) => s + filesOf(it), 0), sharing = p.items.filter(it => !it.unsure).length;
   const pct = job && job.total_bytes ? Math.round(100 * job.done_bytes / job.total_bytes) : 0;
   return `<section class="card" id="c${i}">
     <div class="card-head">
@@ -1137,7 +1162,7 @@ function card(p, i){
         </div>
         <p class="help">For a disc no database knows, like an old cartoon collection. Pick Movie or TV show first. TV episodes are numbered in order, with no titles until you type them.</p>
       </div>
-      ${autoLine(p)}
+      ${p.scan_only ? scanBar(p) : autoLine(p)}
       ${liveWarnings(p).map(w => `<div class="warn${PH.test(w) ? " phwarn" : ""}">${esc(w)}</div>`).join("")}
       ${subLine(p)}
       ${(p.editions||[]).length > 1 ? `<div class="row"><label class="f" style="flex:1">Release${p.edition_sure ? "" : ` <span class="err">(not sure which, please check)</span>`}
@@ -1152,17 +1177,18 @@ function card(p, i){
     </div>
     ${bulkBar(p)}
     <div class="tablewrap review-table"><table>
-      <thead><tr><th></th><th>Length</th><th></th><th>Type</th><th>Name in ${SERVER_NAME}</th><th class="src">Ripped file</th></tr></thead>
+      <thead><tr><th></th><th>Length</th><th></th><th>Type</th><th>Name in ${SERVER_NAME}</th><th class="src">${p.scan_only ? "Title" : "Ripped file"}</th></tr></thead>
       <tbody>${rows}</tbody></table></div>
     <div class="foot">
-      <button class="gold file" ${job && job.state==="running" ? "disabled" : ""}>File ${keep} into ${LIBS.length > 1 ? esc(libName(p)) : SERVER_NAME}</button>
-      ${LIBS.length > 1 ? `<label class="f">Library <select class="libpick" title="Which library this disc is filed into" ${job && job.state==="running" ? "disabled" : ""}>${LIBS.map(l =>
+      ${p.scan_only ? `<button class="gold contribute" ${sharing ? "" : "disabled"}>${sharing ? `Share ${sharing} title${sharing === 1 ? "" : "s"}` : "Nothing to share yet"}</button>`
+        : `<button class="gold file" ${job && job.state==="running" ? "disabled" : ""}>File ${keep} into ${LIBS.length > 1 ? esc(libName(p)) : SERVER_NAME}</button>`}
+      ${LIBS.length > 1 && !p.scan_only ? `<label class="f">Library <select class="libpick" title="Which library this disc is filed into" ${job && job.state==="running" ? "disabled" : ""}>${LIBS.map(l =>
         `<option value="${esc(l.main ? "" : l.path)}" ${(l.main ? !p.library_root : (p.library_root || "").toLowerCase() === l.path.toLowerCase()) ? "selected" : ""} title="${esc(l.path)}">${esc(l.name)}</option>`).join("")}</select></label>` : ""}
-      <span class="chip xp">+${xpOf(p)} XP</span>
-      <button class="save">Save without filing</button>
+      ${p.scan_only ? "" : `<span class="chip xp">+${xpOf(p)} XP</span>`}
+      <button class="save">Save without ${p.scan_only ? "sharing" : "filing"}</button>
       <span style="flex:1"></span>
       <button class="startover" title="Throw away the names on this disc and work them out again from scratch, as if it had just been ripped">Start naming over</button>
-      <button class="discard" title="Delete this rip (for example when your library already has it)">Discard rip</button>
+      <button class="discard" title="${p.scan_only ? "Throw this scan away without sharing it" : "Delete this rip (for example when your library already has it)"}">Discard ${p.scan_only ? "scan" : "rip"}</button>
       ${job ? `<span class="${job.state==="error"?"err":job.state==="done"?"ok":""}">${esc(job.current)}${job.note?" · "+esc(job.note):""}</span>
                ${job.state==="running" ? `<div class="bar"><i style="width:${pct}%"></i></div><span>${pct}%</span>` : ""}` : ""}
       <span class="msg"></span>
@@ -1349,9 +1375,10 @@ function wire(p, i){
     if (it.role === "episode"){ const was = safe(it.name), now = safe(n.value);  // keep its extras attached
       p.items.forEach(o => { if (o.attach === "episode" && o.attach_to === was) o.attach_to = now; }); }
     it.name = n.value;
+    if (it.unsure){ it.unsure = false; const u = n.parentElement.querySelector(".unsure"); if (u) u.checked = false; }
     const ph = phWarning(p), box = $(".phwarn", el);
     if (box && !ph) box.remove(); else if (box) box.textContent = ph;
-    const d = n.parentElement.querySelector(".dest"); if (d && it.action !== "skip") d.textContent = destOf(p, it);
+    const d = n.parentElement.querySelector(".dest"); if (d && it.action !== "skip" && !p.scan_only) d.textContent = destOf(p, it);
   });
   // Typed a different sNNeNN into a name? Look the episode up on TMDB and use its title.
   // Only when the number changed: a title typed over TMDB's (another dub's names, #17) is kept.
@@ -1534,13 +1561,15 @@ function wire(p, i){
     } catch(e){ res.textContent = e.message; }
   };
   $(".discard", el).onclick = async () => {
-    if (!confirm(`Delete the whole rip of ${p.disc_label} from ${LIB_RIPPED}? Nothing is copied into ${SERVER_NAME}.`)) return;
+    if (!confirm(p.scan_only ? `Throw away the scan of ${p.disc_label} without sharing it?` : `Delete the whole rip of ${p.disc_label} from ${LIB_RIPPED}? Nothing is copied into ${SERVER_NAME}.`)) return;
     const j = await api("/api/discard", {folder:p.folder});
     if (j.error){ msg.textContent = j.error; return; }
-    p.job = {state:"done", current:"Discarded", note:"Rip deleted"}; rerender();
+    p.job = {state:"done", current:"Discarded", note:p.scan_only ? "Scan deleted" : "Rip deleted"}; rerender();
   };
+  if (p.scan_only) wireScan(el, p, i, msg, rerender);
   $(".save", el).onclick = async () => { await api("/api/save", {folder:p.folder, plan:p}); msg.textContent = "Saved."; };
-  $(".file", el).onclick = async () => {
+  const fileBtn = $(".file", el);
+  if (fileBtn) fileBtn.onclick = async () => {
     const keep = p.items.reduce((s, it) => s + filesOf(it), 0);
     const enc = p.items.filter(it => it.action === "move" && hbOn(it)).length;
     if (!confirmDialogue(p)) return;
@@ -1604,10 +1633,15 @@ const eta = s => s == null ? "" : s >= 3600 ? `${Math.floor(s/3600)}h ${pad(Math
 const progText = a => a ? `${gb(a.done)} of ${gb(a.total)} · title ${Math.min(a.titles_done, a.titles)} of ${a.titles}` +
   (a.mb_s ? ` · ${a.mb_s} MB/s` : "") + (a.eta_s != null ? ` · ${eta(a.eta_s)}` : "") : "";
 const pctOf = d => d.progress ? Math.max(d.progress.pct, d.ripping ? d.pct||0 : 0) : d.pct||0;
+// "Share without ripping": the disc was read for the shared database, and nothing was ripped
+const isScan = d => ["scanned","shared"].includes(d.state) && d.rip_label === d.label && !d.ripping;
+const canShare = d => SHARING && d.loaded && !d.audio && !d.ripping && !d.elsewhere && !d.filing && d.state !== "scanned";
 const stateText = d => {
   if (!d.loaded) return "Empty";
   if (d.filing) return d.filing.state === "running" ? `Filing into ${SERVER_NAME} ${d.filing.pct}%` + (d.filing.current ? ` · ${d.filing.current}` : "")
     : "Filing was cut off · it picks up again by itself" + (d.filing.current ? ` (${d.filing.current})` : "");
+  if (d.ripping && d.state === "reading") return "Reading the disc to share it. Nothing is ripped…" + (d.phase ? ` (MakeMKV: ${d.phase})` : "");
+  if (isScan(d)) return d.message;
   if (d.filed) return `Filed into ${SERVER_NAME} · on your shelf`;
   if (d.ripping && d.state === "choosing") return "Choose the titles to rip, then press Rip";
   if (d.ripping && d.state === "filtering") return d.message || "Keeping selected audio and subtitle tracks…";
@@ -1806,7 +1840,7 @@ function titleList(d){
 }
 function driveCard(d){
   // Filing uses the already-reviewed files; correction is available through Review beforehand.
-  const m = d.match, fil = d.filing, live = d.ripping || d.elsewhere, busy = live || fil, ready = d.already && !busy && !d.filed;
+  const m = d.match, fil = d.filing, live = d.ripping || d.elsewhere, busy = live || fil, ready = d.already && !busy && !d.filed && !(isScan(d) && d.state === "shared");
   const pc = fil ? fil.pct : pctOf(d);
   const name = !d.loaded ? "Empty" : (m ? `${m.title}${m.kind === "tv" && m.season ? ` · Season ${m.season}` : m.year ? ` (${m.year})` : ""}` : d.label || "(no label)") + (discNumberText(d) ? ` · ${discNumberText(d)}` : '');
   const art = !d.loaded ? `<svg width="72" height="72" viewBox="0 0 72 72" aria-hidden="true"><circle cx="36" cy="36" r="30" fill="none" stroke="var(--line2)" stroke-width="2" stroke-dasharray="4 6"/><circle cx="36" cy="36" r="8" fill="none" stroke="var(--line2)" stroke-width="2"/></svg>`
@@ -1827,7 +1861,7 @@ function driveCard(d){
       ${busy ? "" : `<button class="linkish hide-drive" data-act="hide_drive" data-dev="${esc(d.device)}" title="Never rip from this drive? Hide it here. Shelfrip leaves it alone until you show it again." aria-label="Hide drive ${esc(d.device)}">Hide</button>`}
     </div>
     ${busy || d.progress ? `<div class="bar"><i style="width:${pc}%"></i></div>` : ""}
-    ${m && d.loaded && !ready && !d.filed && !fil ? `<p class="help" style="margin:0">Wrong match? Once the rip finishes, open Review and choose “No, pick the right one”.</p>` : ""}
+    ${m && d.loaded && !ready && !d.filed && !fil && !isScan(d) ? `<p class="help" style="margin:0">Wrong match? Once the rip finishes, open Review and choose “No, pick the right one”.</p>` : ""}
     ${titleList(d)}
     ${trackChoices(d)}
     ${d.stuck && d.ripping ? `<div class="warn stuck"><b>This disc seems stuck.</b> ${esc(d.stuck)} Stop the rip, clean the disc, then click Rip again.</div>` : ""}
@@ -1837,8 +1871,8 @@ function driveCard(d){
       ${ready && m && m.folder ? `<button class="gold" data-review="${esc(m.folder)}">Review now</button>` : ""}
 
       ${choosing(d) ? `<button class="primary" data-pick="${esc(d.device)}" ${picksOf(d).size ? "" : "disabled"}>${esc(pickLabel(d, picksOf(d)))}</button>` : ""}
-      ${d.ripping ? `<button data-act="cancel" data-dev="${esc(d.device)}" ${d.stuck ? 'class="primary"' : ""}>${d.stuck ? "Stop this rip" : "Cancel rip"}</button>`
-        : `${d.already ? `<button data-act="rip_again" data-dev="${esc(d.device)}">${d.state === "in_plex" && d.rip_label === d.label ? "Rip anyway" : "Rip again"}</button>` : ""}<button data-act="eject" data-dev="${esc(d.device)}">Eject</button>`}
+      ${d.ripping ? `<button data-act="cancel" data-dev="${esc(d.device)}" ${d.stuck ? 'class="primary"' : ""}>${d.stuck ? "Stop this rip" : d.state === "reading" ? "Stop reading" : "Cancel rip"}</button>`
+        : `${d.already ? `<button data-act="rip_again" data-dev="${esc(d.device)}">${d.state === "in_plex" && d.rip_label === d.label ? "Rip anyway" : isScan(d) ? "Rip it" : "Rip again"}</button>` : ""}${canShare(d) ? `<button data-act="contribute" data-dev="${esc(d.device)}" title="Reads the disc's title list for the shared disc database. Nothing is ripped, and your library isn't changed. Good for discs you already have, or don't have room for.">Share without ripping</button>` : ""}<button data-act="eject" data-dev="${esc(d.device)}">Eject</button>`}
     </div>` : ""}
   </article>`;
 }
@@ -1866,7 +1900,7 @@ function queueCards(){
         <span style="color:var(--muted)">${what}</span>
         <span class="row">${p.job && p.job.state === "running" ? `<span class="chip">Filing ${p.job.total_bytes ? Math.round(100 * p.job.done_bytes / p.job.total_bytes) : 0}%</span>` : confChip(p)}${auto ? `<span class="chip">files itself ${p.auto.at * 1000 <= Date.now() ? "in a moment" : "at " + new Date(p.auto.at * 1000).toLocaleTimeString([], {hour:"numeric", minute:"2-digit"})}</span>` : ""}</span>
       </span>
-      <span class="chip xp">+${xpOf(p)} XP</span></button>`; }).join("")}</div>`;
+      ${p.scan_only ? `<span class="chip">Read, not ripped</span>` : `<span class="chip xp">+${xpOf(p)} XP</span>`}</button>`; }).join("")}</div>`;
 }
 function ripFeedback(request, hidden){
   if (!request || !request.state) return "";
@@ -1942,7 +1976,8 @@ function drawDrives(el, j){
   el.querySelectorAll("[data-dmg]").forEach(b => b.onclick = () => api("/api/rip", {action:"dismiss_damaged", label:b.dataset.dmg}).then(pollDrives));
   el.querySelectorAll("[data-act]").forEach(b => b.onclick = () => {
     if (b.dataset.act === "stop_leftovers" && !confirm("Stop the MakeMKV processes left over from before? Any rip they were doing is cut off (Shelfrip rips that disc again).")) return;
-    if (b.dataset.act === "cancel" && !confirm(`Cancel the rip in ${b.dataset.dev}? The part already ripped is left in the Ripped folder for you to delete.`)) return;
+    const reading = (j.drives.find(d => d.device === b.dataset.dev) || {}).state === "reading";  // nothing ripped to lose
+    if (b.dataset.act === "cancel" && !reading && !confirm(`Cancel the rip in ${b.dataset.dev}? The part already ripped is left in the Ripped folder for you to delete.`)) return;
     ripAct(b.dataset.act, b.dataset.dev);
   });
   const openCard = i => { showTab("review"); setTimeout(() => { const c = $("#c" + i); c && c.scrollIntoView({behavior:"smooth", block:"start"}); }, 50); };

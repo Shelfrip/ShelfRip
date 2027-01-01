@@ -290,6 +290,8 @@ def disc_format(disc: dict) -> str:
 
 
 def ripped_titles(folder: Path, disc: dict) -> list[dict]:
+    if disc.get("scan_only"):  # read but not ripped (contribute.py): every title, though no file exists
+        return [t for t in disc["titles"] if t.get("output_file")]
     out = []
     for t in disc["titles"]:
         f = t.get("output_file")
@@ -694,6 +696,12 @@ def plan_tv(folder: Path, rip_root: Path, disc: dict, titles: list[dict], label_
         title, year, tid = lib_show["title"], lib_show["year"], ""
         show_dir_name = lib_show["folder_name"]
         source = "existing library folder"
+        if disc.get("scan_only") and tmdb:  # the shared database goes by TMDB ids, so sharing it needs one
+            same = [c for c in tmdb.search("tv", title)[:6] if norm(c.get("name") or "") == lib_show["norm"]
+                    and (not year or year_of(c.get("first_air_date")) == year)]
+            if len(same) == 1:
+                tid, year = str(same[0]["id"]), year or year_of(same[0].get("first_air_date"))
+                source += ", found on TMDB"
     elif manual is not None:
         title, year, tid = label_info["query"], manual["year"], ""
         show_dir_name = fs_safe(f"{title} ({year})" if year else title)
@@ -837,7 +845,8 @@ def plan_tv(folder: Path, rip_root: Path, disc: dict, titles: list[dict], label_
         odd[t["output_file"]] = (f"{mmss(d)} doesn't fit an episode (about {round(typical / 60)} min per "
                                  f"{length_src}), so it's treated as an extra. Change the Type if it is an episode.")
 
-    have = episodes_in_library(lib, tid, norm(title), season)
+    # a scan (contribute.py) is usually of a disc your library already has: don't number past it
+    have = set() if disc.get("scan_only") else episodes_in_library(lib, tid, norm(title), season)
     claimed = episodes_claimed_by_plans(rip_root, folder, show_key, season)
     next_ep = max(have | claimed | {0}) + 1
     if have:
@@ -897,7 +906,7 @@ def plan_tv(folder: Path, rip_root: Path, disc: dict, titles: list[dict], label_
             start = next_ep if absolute else max(1, next_ep - last)
             # carry on after what the library and other waiting discs already have of that season,
             # so the next box-set part doesn't start again at e01 (Fairy Tail Part 6, 2026-11-27)
-            have_new = episodes_in_library(lib, tid, norm(title), season + 1)
+            have_new = set() if disc.get("scan_only") else episodes_in_library(lib, tid, norm(title), season + 1)
             claimed_new = episodes_claimed_by_plans(rip_root, folder, show_key, season + 1)
             if have_new or claimed_new:
                 start = max(start, max(have_new | claimed_new) + 1)
@@ -1235,10 +1244,11 @@ def plan_folder(folder: Path, rip_root: Path, tmdb: TMDB | None, lib: dict, cfg:
         if known.get("community") and not known.get("confirmed"):
             plan["warnings"].append("Only one person has shared this disc with the Shelfrip disc database so far: "
                             "check the names before filing.")
-    if plan["kind"] == "tv":
+    if plan["kind"] == "tv" and not disc.get("scan_only"):
         attach_splits(plan, folder, tmdb, cfg)
     try:
-        mark_library_copies(plan, lib, cfg)
+        if not disc.get("scan_only"):
+            mark_library_copies(plan, lib, cfg)
     except Exception as exc:
         print(f"    (couldn't check the library for copies: {exc})")
     if tmdb and cfg.get("name_extras", True):
@@ -1286,6 +1296,9 @@ def plan_folder(folder: Path, rip_root: Path, tmdb: TMDB | None, lib: dict, cfg:
                 f"{disc['titles_failed']} title(s) failed" if disc.get("titles_failed") else ""]
         plan["warnings"].append("The disc had " + " and ".join(b for b in bits if b) +
                                 " (scratched or dirty?). Play the files to check them before filing.")
+    if disc.get("scan_only"):
+        import contribute
+        contribute.prepare(plan, disc, lib, cfg, tmdb)
     if plan.get("community_answer"):
         import community
         community.note_shown(plan, disc)  # so filing it unchanged counts as half a vote

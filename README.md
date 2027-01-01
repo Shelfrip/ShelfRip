@@ -322,6 +322,12 @@ Each title on the review page shows how sure the database is about it. Filing a 
 shared answer showed it counts as half a vote, so people clicking through without checking can't
 confirm an answer on their own; anything you changed or identified yourself counts fully.
 
+**Already ripped a disc, or no room to rip it?** Put it in and click **Share without ripping** on its
+drive card. Shelfrip only reads the disc's title list, compares the lengths with the videos already in
+your library, and shows you what it worked out on the Review tab. Titles it isn't sure about are left
+out until you say what they are. Nothing is saved, filed or changed in your library, and each title
+counts as half a vote, because nobody has played it.
+
 Only the disc's fingerprint, its label, the title lengths and sizes, each title's tracks (video
 format, audio and subtitle languages, commentary names), the names chosen, and whether you changed
 what Shelfrip suggested (so its wrong guesses can be found and fixed) are sent.

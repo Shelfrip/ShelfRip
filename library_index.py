@@ -414,8 +414,8 @@ def episodes_claimed_by_plans(rip_root: Path, this_folder: Path, show_key: str, 
             plan = json.loads(p.read_text(encoding="utf-8"))
         except Exception:
             continue
-        if plan.get("status") == "filed" or plan.get("show_key") != show_key:
-            continue
+        if plan.get("status") == "filed" or plan.get("show_key") != show_key or plan.get("scan_only"):
+            continue  # a scan (contribute.py) is often of the very disc you're ripping: it claims nothing
         eps.update(plan_episode_numbers(plan, season))
     return eps
 
@@ -435,7 +435,7 @@ def other_show_plans(rip_root: Path, this_folder: Path, show_key: str):
             plan = json.loads(p.read_text(encoding="utf-8"))
         except Exception:
             continue
-        if plan.get("show_key") != show_key:
+        if plan.get("show_key") != show_key or plan.get("scan_only"):
             continue
         yield plan
 
