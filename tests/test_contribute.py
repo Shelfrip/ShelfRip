@@ -71,6 +71,7 @@ class Case(unittest.TestCase):
         rip_all.STATUS.clear()
         review.JOBS.clear()
         self.use(patch.object(discdb, "mounted_root", return_value=None))
+        self.use(patch.object(rip_all, "makemkv_source", return_value=f"dev:{DEV}"))  # macOS looks for the real drive
         self.use(patch.object(rip_all, "log"))
 
     def use(self, cm):
