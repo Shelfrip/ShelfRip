@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.5.0](https://github.com/Shelfrip/ShelfRip/compare/v1.4.0...v1.5.0) (2027-01-01)
+
+
+### Features
+
+* add an opt-in public leaderboard ([#135](https://github.com/Shelfrip/ShelfRip/issues/135)) ([476394e](https://github.com/Shelfrip/ShelfRip/commit/476394e496043019f1d1aa821d83d7d537131e7f)), closes [#81](https://github.com/Shelfrip/ShelfRip/issues/81)
+* share a disc with the database without ripping it ([#134](https://github.com/Shelfrip/ShelfRip/issues/134)) ([8afeb2d](https://github.com/Shelfrip/ShelfRip/commit/8afeb2d22280e502776392787365ad58c1aa943c)), closes [#86](https://github.com/Shelfrip/ShelfRip/issues/86)
+
+
+### Bug Fixes
+
+* try MakeMKV's CellTrim mode when a DVD won't open ([#127](https://github.com/Shelfrip/ShelfRip/issues/127)) ([61fd65b](https://github.com/Shelfrip/ShelfRip/commit/61fd65bdee074ebfae4b08da86d218a75c684dc9))
+
 ## [1.4.0](https://github.com/Shelfrip/ShelfRip/compare/v1.3.0...v1.4.0) (2026-12-31)
 
 
